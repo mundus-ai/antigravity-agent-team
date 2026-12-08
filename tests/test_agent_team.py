@@ -372,9 +372,13 @@ class AgentTeamTests(unittest.TestCase):
         # Portable Export -> Import into brand-new clean machine store!
         self.store.update_preferences(default_model="gemini-3.1-pro-high", enforce_uniform_model=True)
         self.store.upsert_custom_role(role_id="sec-audit", role_title="安全审计员", department="安全部")
+        self.store.upsert_backlog_group(name="Q4 性能专项", description="数据库与 UI 提速", color="#0EA5E9")
+        self.store.update_backlog_item("REQ-002", group_name="Q4 性能专项")
         bundle = self.store.export_portable_state()
         self.assertEqual(bundle["schemaVersion"], 1)
         self.assertEqual(len(bundle["backlogItems"]), 2)
+        self.assertEqual(len(bundle["backlogGroups"]), 1)
+        self.assertEqual(bundle["backlogGroups"][0]["name"], "Q4 性能专项")
         self.assertEqual(len(bundle["customRoles"]), 1)
 
         machine2_store = TeamStore(
@@ -385,10 +389,129 @@ class AgentTeamTests(unittest.TestCase):
         imp = machine2_store.import_portable_state(bundle, merge=True)
         self.assertTrue(imp["importedPreferences"])
         self.assertEqual(imp["importedRoles"], 1)
+        self.assertEqual(imp["importedGroups"], 1)
         self.assertEqual(imp["importedBacklog"], 2)
         self.assertEqual(machine2_store.get_preferences()["defaultModel"], "gemini-3.1-pro-high")
         self.assertEqual(len(machine2_store.list_backlog_items()), 2)
+        self.assertEqual(len(machine2_store.list_backlog_groups()), 1)
+        self.assertEqual(machine2_store.get_backlog_item("REQ-002")["groupName"], "Q4 性能专项")
         self.assertTrue(any(r["role_id"] == "sec-audit" for r in machine2_store.list_custom_roles()))
+
+    def test_backlog_grouping_batch_assign_and_group_dispatch(self) -> None:
+        ws = str((self.root / "EngineProj").resolve())
+        # 1. Explicit group creation + auto-created group via create_backlog_item
+        g_res = self.store.upsert_backlog_group(
+            name="渲染管线 v2",
+            description="含阴影、PBR 与后处理批次需求",
+            color="#38BDF8",
+        )
+        self.assertEqual(g_res["group"]["name"], "渲染管线 v2")
+        self.assertEqual(g_res["group"]["color"], "#38BDF8")
+
+        i1 = self.store.create_backlog_item(
+            title="实现级联阴影 CSM",
+            group_name="渲染管线 v2",
+            priority="high",
+            workspace_path=ws,
+            project_name="EngineProj",
+        )["item"]
+        i2 = self.store.create_backlog_item(
+            title="实现 Bloom 后处理",
+            group_name="渲染管线 v2",
+            status="ready",
+            workspace_path=ws,
+        )["item"]
+        i3 = self.store.create_backlog_item(
+            title="已完成的历史 Shader 整理",
+            group_name="渲染管线 v2",
+            status="done",
+            workspace_path=ws,
+        )["item"]
+        i4 = self.store.create_backlog_item(
+            title="独立文档校对",
+            priority="low",
+        )["item"]
+
+        self.assertEqual(i1["groupName"], "渲染管线 v2")
+        self.assertEqual(i4["groupName"], "")
+
+        # 2. Group stats & filtering (specific group vs ungrouped)
+        groups = self.store.list_backlog_groups()
+        self.assertEqual(len(groups), 1)
+        self.assertEqual(groups[0]["totalCount"], 3)
+        self.assertEqual(groups[0]["openCount"], 2)
+        self.assertEqual(groups[0]["doneCount"], 1)
+
+        in_grp = self.store.list_backlog_items(group="渲染管线 v2")
+        self.assertEqual({x["id"] for x in in_grp}, {i1["id"], i2["id"], i3["id"]})
+        ungrouped = self.store.list_backlog_items(group="__ungrouped__")
+        self.assertEqual([x["id"] for x in ungrouped], [i4["id"]])
+        ungrouped_cn = self.store.list_backlog_items(group="未分组")
+        self.assertEqual([x["id"] for x in ungrouped_cn], [i4["id"]])
+
+        # 3. Rename group updates all member items atomically
+        ren = self.store.upsert_backlog_group(
+            name="URP 渲染批次",
+            old_name="渲染管线 v2",
+            description="重命名后的渲染专项",
+            color="#6366F1",
+        )
+        self.assertEqual(ren["group"]["name"], "URP 渲染批次")
+        self.assertEqual(ren["group"]["totalCount"], 3)
+        self.assertEqual(self.store.get_backlog_item(i1["id"])["groupName"], "URP 渲染批次")
+
+        # 4. Batch assign into a brand-new auto-created group & merge on rename
+        batch = self.store.batch_assign_backlog_group([i4["id"]], "编辑器体验")
+        self.assertEqual(batch["updatedCount"], 1)
+        self.assertEqual(self.store.get_backlog_item(i4["id"])["groupName"], "编辑器体验")
+        self.assertEqual(len(self.store.list_backlog_groups()), 2)
+
+        # Merge "编辑器体验" into "URP 渲染批次" by renaming to existing group
+        merged = self.store.upsert_backlog_group(name="URP 渲染批次", old_name="编辑器体验")
+        self.assertEqual(merged["group"]["totalCount"], 4)
+        self.assertEqual(len(self.store.list_backlog_groups()), 1)
+        self.assertEqual(self.store.get_backlog_item(i4["id"])["groupName"], "URP 渲染批次")
+
+        # Batch ungroup i4 back out
+        batch_out = self.store.batch_assign_backlog_group([i4["id"]], "")
+        self.assertEqual(batch_out["updatedCount"], 1)
+        self.assertEqual(self.store.get_backlog_item(i4["id"])["groupName"], "")
+
+        # 5. Dispatch entire group: packs ONLY open (backlog/ready) items, skips done item
+        disp = self.store.dispatch_backlog_group("URP 渲染批次", extra_instruction="先统一做依赖评估")
+        self.assertEqual(disp["groupName"], "URP 渲染批次")
+        self.assertEqual(disp["dispatchedCount"], 2)
+        self.assertEqual({x["id"] for x in disp["items"]}, {i1["id"], i2["id"]})
+        self.assertEqual(self.store.get_backlog_item(i1["id"])["status"], "in_progress")
+        self.assertEqual(self.store.get_backlog_item(i2["id"])["status"], "in_progress")
+        self.assertEqual(self.store.get_backlog_item(i3["id"])["status"], "done")
+        self.assertIn("【URP 渲染批次】", disp["outboxItem"]["content"])
+        self.assertIn(i1["id"], disp["outboxItem"]["content"])
+        self.assertIn(i2["id"], disp["outboxItem"]["content"])
+        self.assertNotIn(i3["id"], disp["outboxItem"]["content"])
+        self.assertEqual(disp["outboxItem"]["workspacePath"], ws)
+
+        # Dispatching again when no open items remain raises ValueError
+        with self.assertRaises(ValueError):
+            self.store.dispatch_backlog_group("URP 渲染批次")
+
+        # 6. Hydration from backlog.json restores both groups & item groupName
+        hydrated_store = TeamStore(
+            self.root / "hydrated_data",
+            auto_discover_brain=False,
+            state_dir=self.state_dir,
+        )
+        h_groups = hydrated_store.list_backlog_groups()
+        self.assertEqual([g["name"] for g in h_groups], ["URP 渲染批次"])
+        self.assertEqual(hydrated_store.get_backlog_item(i1["id"])["groupName"], "URP 渲染批次")
+
+        # 7. Safe dissolve: deletes group metadata ONLY, keeps all requirement items intact as ungrouped
+        diss = self.store.delete_backlog_group("URP 渲染批次")
+        self.assertEqual(diss["deletedGroup"], "URP 渲染批次")
+        self.assertEqual(diss["ungroupedCount"], 3)
+        self.assertEqual(len(self.store.list_backlog_groups()), 0)
+        self.assertEqual(len(self.store.list_backlog_items()), 4)
+        self.assertEqual(self.store.get_backlog_item(i1["id"])["groupName"], "")
 
     def test_safe_local_file_preview_and_open_guards(self) -> None:
         ws = self.root / "TrustedRepo"
@@ -476,18 +599,72 @@ class AgentTeamTests(unittest.TestCase):
                 "method": "tools/call",
                 "params": {
                     "name": "create_backlog_item",
-                    "arguments": {"title": "支持移动端自适应", "tags": ["前端 / UI"], "priority": "high"},
+                    "arguments": {
+                        "title": "支持移动端自适应",
+                        "tags": ["前端 / UI"],
+                        "priority": "high",
+                        "group_name": "前端体验批次",
+                    },
                 },
             },
             {
                 "jsonrpc": "2.0",
                 "id": 6,
                 "method": "tools/call",
-                "params": {"name": "ui_export_state", "arguments": {}},
+                "params": {
+                    "name": "ui_upsert_backlog_group",
+                    "arguments": {
+                        "name": "前端体验批次",
+                        "description": "移动端与暗色主题相关优化",
+                        "color": "#38BDF8",
+                    },
+                },
             },
             {
                 "jsonrpc": "2.0",
                 "id": 7,
+                "method": "tools/call",
+                "params": {
+                    "name": "list_backlog",
+                    "arguments": {"group": "前端体验批次"},
+                },
+            },
+            {
+                "jsonrpc": "2.0",
+                "id": 8,
+                "method": "tools/call",
+                "params": {
+                    "name": "ui_batch_assign_backlog_group",
+                    "arguments": {"item_ids": ["REQ-001"], "group_name": "发版冲刺组"},
+                },
+            },
+            {
+                "jsonrpc": "2.0",
+                "id": 9,
+                "method": "tools/call",
+                "params": {
+                    "name": "ui_dispatch_backlog_group",
+                    "arguments": {"group_name": "发版冲刺组", "extra_instruction": "先出方案"},
+                },
+            },
+            {
+                "jsonrpc": "2.0",
+                "id": 10,
+                "method": "tools/call",
+                "params": {"name": "ui_export_state", "arguments": {}},
+            },
+            {
+                "jsonrpc": "2.0",
+                "id": 11,
+                "method": "tools/call",
+                "params": {
+                    "name": "ui_delete_backlog_group",
+                    "arguments": {"name": "发版冲刺组"},
+                },
+            },
+            {
+                "jsonrpc": "2.0",
+                "id": 12,
                 "method": "tools/call",
                 "params": {"name": "open_team_board", "arguments": {}},
             },
@@ -519,11 +696,16 @@ class AgentTeamTests(unittest.TestCase):
 
         # 1. initialize
         self.assertEqual(responses[0]["result"]["serverInfo"]["name"], "agent-team")
+        self.assertEqual(responses[0]["result"]["serverInfo"]["version"], "1.1.0")
         # 2. tools/list
         tool_names = {t["name"] for t in responses[1]["result"]["tools"]}
         self.assertIn("open_team_board", tool_names)
         self.assertIn("ui_set_preferences", tool_names)
         self.assertIn("ui_upsert_custom_role", tool_names)
+        self.assertIn("ui_upsert_backlog_group", tool_names)
+        self.assertIn("ui_delete_backlog_group", tool_names)
+        self.assertIn("ui_batch_assign_backlog_group", tool_names)
+        self.assertIn("ui_dispatch_backlog_group", tool_names)
         self.assertIn("ui_export_state", tool_names)
         self.assertIn("ui_import_state", tool_names)
         # 3. resources/read assembled HTML contains bundled SDK and no unreplaced placeholder
@@ -533,17 +715,33 @@ class AgentTeamTests(unittest.TestCase):
         self.assertIn("McpExtApps", html_out)
         # 4. ui_set_preferences
         self.assertEqual(responses[3]["result"]["structuredContent"]["defaultModel"], "gemini-4-neon-xhigh")
-        # 5. create_backlog_item
+        # 5. create_backlog_item with group_name
         self.assertEqual(responses[4]["result"]["structuredContent"]["item"]["id"], "REQ-001")
-        # 6. ui_export_state
-        bundle = responses[5]["result"]["structuredContent"]["bundle"]
+        self.assertEqual(responses[4]["result"]["structuredContent"]["item"]["groupName"], "前端体验批次")
+        # 6. ui_upsert_backlog_group
+        self.assertEqual(responses[5]["result"]["structuredContent"]["group"]["color"], "#38BDF8")
+        # 7. list_backlog filtered by group
+        self.assertEqual(responses[6]["result"]["structuredContent"]["count"], 1)
+        self.assertEqual(len(responses[6]["result"]["structuredContent"]["groups"]), 1)
+        # 8. ui_batch_assign_backlog_group
+        self.assertEqual(responses[7]["result"]["structuredContent"]["result"]["updatedCount"], 1)
+        self.assertEqual(responses[7]["result"]["structuredContent"]["result"]["groupName"], "发版冲刺组")
+        # 9. ui_dispatch_backlog_group
+        self.assertEqual(responses[8]["result"]["structuredContent"]["result"]["dispatchedCount"], 1)
+        # 10. ui_export_state
+        bundle = responses[9]["result"]["structuredContent"]["bundle"]
         self.assertEqual(bundle["preferences"]["defaultModel"], "gemini-4-neon-xhigh")
         self.assertEqual(len(bundle["backlogItems"]), 1)
-        # 7. open_team_board
-        board = responses[6]["result"]["structuredContent"]
+        self.assertGreaterEqual(len(bundle["backlogGroups"]), 1)
+        # 11. ui_delete_backlog_group safely ungroups without deleting REQ-001
+        self.assertEqual(responses[10]["result"]["structuredContent"]["result"]["ungroupedCount"], 1)
+        # 12. open_team_board
+        board = responses[11]["result"]["structuredContent"]
         self.assertEqual(board["pluginName"], "agent-team")
         self.assertFalse(board["modelLocked"])
-        self.assertEqual(board["stats"]["backlogOpenCount"], 1)
+        self.assertEqual(len(board["backlogItems"]), 1)
+        self.assertEqual(board["backlogItems"][0]["groupName"], "")
+        self.assertEqual(board["backlogItems"][0]["status"], "in_progress")
 
     def test_extract_boss_message_both_markers(self) -> None:
         new_raw = f"prefix {BOSS_MSG_START}\nhello new\n{BOSS_MSG_END}"

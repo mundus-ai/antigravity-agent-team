@@ -2523,6 +2523,117 @@ textarea {
   flex-direction: column;
   gap: 6px;
 }
+.ue-bl-groups-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ue-bl-group-sec {
+  background: var(--ue-panel);
+  border: 1px solid var(--ue-subtle);
+  border-radius: 7px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.ue-bl-group-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px 8px 14px;
+  background: var(--ue-header);
+  border-bottom: 1px solid var(--ue-divider);
+  cursor: pointer;
+  user-select: none;
+}
+.ue-bl-group-sec.is-collapsed .ue-bl-group-head {
+  border-bottom: none;
+}
+.ue-bl-group-head::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--grp-accent, var(--ue-accent));
+}
+.ue-bl-group-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 240px;
+  flex-wrap: wrap;
+}
+.ue-bl-group-chev {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  color: var(--ue-text-muted);
+  transition: transform 120ms ease;
+}
+.ue-bl-group-sec:not(.is-collapsed) .ue-bl-group-chev {
+  transform: rotate(90deg);
+}
+.ue-bl-group-name {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--ue-text);
+}
+.ue-bl-group-desc {
+  font-size: 11.5px;
+  color: var(--ue-text-muted);
+  max-width: 340px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ue-bl-group-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  flex: 0 0 auto;
+}
+.ue-bl-group-body {
+  padding: 10px 12px 12px;
+  background: var(--ue-stream);
+}
+.ue-bl-group-empty {
+  font-size: 11.5px;
+  color: var(--ue-text-muted);
+  padding: 8px 4px;
+}
+.ue-bl-batch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 7px 11px;
+  border-radius: 6px;
+  border: 1px solid var(--ue-sel-border);
+  border-left: 2.5px solid var(--ue-accent);
+  background: var(--ue-sel-tint);
+}
+.ue-bl-check {
+  width: 14px;
+  height: 14px;
+  margin: 0 6px 0 0;
+  vertical-align: -2px;
+  accent-color: var(--ue-accent);
+  cursor: pointer;
+}
+.ue-flat-card.is-selected {
+  border-color: var(--ue-accent);
+  background: var(--ue-sel-tint);
+}
 .ue-stash-btn {
   border: 1px solid transparent;
   background: transparent;
@@ -2895,16 +3006,47 @@ textarea {
       </div>
     </section>
 
-    <!-- VIEW 2: Backlog / Task Pool (需求池 / 需求单) -->
+    <!-- VIEW 2: Backlog / Task Pool (需求池 / 需求单 + 分组管理) -->
     <section id="view-backlog" class="view-container hidden">
       <div class="ue-page ue-scroll">
         <div class="ue-page-head">
           <div>
-            <div class="ue-page-title">需求池（任务池 / 需求单）</div>
-            <div class="ue-page-sub">记录暂不立即实施的功能需求与背景上下文，持久保存在本机；随时一键派发，或在对话中喊编号（如 REQ-001）让最高管理员取出推进。</div>
+            <div class="ue-page-title">需求池（任务池 / 分组管理）</div>
+            <div class="ue-page-sub">按分组收纳同类需求，清晰追踪进度；支持单条/整组一键派发，或在直聊中对管理员说「把这批需求记到 XX 组里 / 拉出 XX 组」。</div>
           </div>
-          <button id="btn-new-backlog" class="ue-btn ue-btn-primary" type="button">+ 新建需求单</button>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <button id="btn-new-group" class="ue-btn ue-btn-subtle" type="button">+ 新建分组</button>
+            <button id="btn-new-backlog" class="ue-btn ue-btn-primary" type="button">+ 新建需求单</button>
+          </div>
         </div>
+
+        <datalist id="bl-group-datalist"></datalist>
+
+        <form id="group-form" class="ue-bl-form hidden">
+          <div class="ue-page-head">
+            <span id="gf-form-title" class="ue-card-title">新建需求分组</span>
+            <button id="btn-close-group-form" class="ue-btn ue-btn-sm ue-btn-ghost" type="button">收起</button>
+          </div>
+          <div class="ue-bl-form-row">
+            <input id="gf-name" class="ue-input" style="flex:1.6 1 200px;height:28px;" type="text" placeholder="分组名称（例如：v0.2 渲染管线 / 编辑器交互重构 / 性能优化）" />
+            <select id="gf-color" class="ue-select" title="分组标识色" style="height:28px;">
+              <option value="">自动配色</option>
+              <option value="#38BDF8">天青蓝</option>
+              <option value="#818CF8">靛蓝紫</option>
+              <option value="#A855F7">极光紫</option>
+              <option value="#EC4899">洋红粉</option>
+              <option value="#F59E0B">琥珀橙</option>
+              <option value="#10B981">翡翠绿</option>
+              <option value="#14B8A6">青碧绿</option>
+              <option value="#F97316">暖阳橙</option>
+            </select>
+          </div>
+          <input id="gf-desc" class="ue-input" type="text" placeholder="可选：分组目标或里程碑说明…" />
+          <div class="ue-bl-form-row" style="justify-content:flex-end;">
+            <button id="btn-cancel-group-form" class="ue-btn ue-btn-subtle" type="button">取消</button>
+            <button id="btn-save-group-form" class="ue-btn ue-btn-primary" type="submit">保存分组</button>
+          </div>
+        </form>
 
         <form id="backlog-form" class="ue-bl-form hidden">
           <div class="ue-page-head">
@@ -2913,6 +3055,7 @@ textarea {
           </div>
           <div class="ue-bl-form-row">
             <input id="bl-title" class="ue-input" style="flex:2 1 240px;height:28px;" type="text" placeholder="需求单标题（例如：补齐用户权限管理模块 / 重构夜间模式）" />
+            <input id="bl-group" class="ue-input" list="bl-group-datalist" style="flex:1 1 160px;height:28px;" type="text" placeholder="所属分组（留空=未分组，输新名自动建组）" />
             <select id="bl-project" class="ue-select" title="所属项目">
               <option value="">全局 / 不限项目</option>
             </select>
@@ -2942,22 +3085,39 @@ textarea {
 
         <div id="backlog-kpi" class="ue-kpi-grid"></div>
 
+        <div id="backlog-batch-bar" class="ue-bl-batch-bar hidden">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <strong id="bl-batch-count" style="font-size:12px;color:var(--ue-accent);">已勾选 0 条需求</strong>
+            <input id="bl-batch-group-input" class="ue-input" list="bl-group-datalist" style="width:210px;height:24px;" type="text" placeholder="选已有分组或输入新组名…" />
+            <button id="btn-bl-batch-move" class="ue-btn ue-btn-sm ue-btn-primary" type="button">移入分组</button>
+            <button id="btn-bl-batch-ungroup" class="ue-btn ue-btn-sm ue-btn-subtle" type="button">移出分组</button>
+          </div>
+          <button id="btn-bl-batch-clear" class="ue-btn ue-btn-sm ue-btn-ghost" type="button">取消全选</button>
+        </div>
+
         <div class="ue-bl-toolbar">
           <div id="backlog-filters" class="ue-filter-strip"></div>
           <div class="ue-bl-form-row">
+            <div style="display:inline-flex;gap:3px;">
+              <button id="btn-bl-view-grouped" class="ue-btn ue-btn-sm ue-btn-subtle active" type="button" title="按需求分组折叠展示">按组折叠</button>
+              <button id="btn-bl-view-flat" class="ue-btn ue-btn-sm ue-btn-subtle" type="button" title="平铺展示全部需求单">平铺</button>
+            </div>
+            <select id="backlog-group-filter" class="ue-select" title="按分组筛选">
+              <option value="">全部分组</option>
+            </select>
             <select id="backlog-project-filter" class="ue-select" title="按项目筛选">
               <option value="">全部项目</option>
             </select>
             <select id="backlog-tag-filter" class="ue-select" title="按标签筛选">
               <option value="">全部标签</option>
             </select>
-            <div class="ue-search-box" style="width:180px;height:24px;">
-              <input id="backlog-search" type="text" placeholder="搜索编号、标题或内容…" />
+            <div class="ue-search-box" style="width:170px;height:24px;">
+              <input id="backlog-search" type="text" placeholder="搜索编号、分组或内容…" />
             </div>
           </div>
         </div>
 
-        <div id="backlog-grid" class="ue-card-grid"></div>
+        <div id="backlog-grid" class="ue-bl-groups-wrap"></div>
       </div>
     </section>
 
@@ -3156,7 +3316,7 @@ textarea {
   }
 
   const { App, applyDocumentTheme } = sdk;
-  const app = new App({ name: "AI 团队控制台", version: "1.0.0" }, {});
+  const app = new App({ name: "AI 团队控制台", version: "1.1.0" }, {});
 
   const CHANNEL_MANAGER = "__MANAGER__";
   const CHANNEL_ALL = "__ALL__";
@@ -3299,9 +3459,17 @@ textarea {
     activeView: "im",
     taskFilter: "all",
     backlogFilter: "open",
+    backlogGroupFilter: "",
     backlogProjectFilter: "",
     backlogTagFilter: "",
     backlogQuery: "",
+    backlogViewMode: "grouped",
+    collapsedBacklogGroups: new Set(),
+    selectedBacklogIds: new Set(),
+    showGroupForm: false,
+    editingGroupOldName: "",
+    confirmDeleteGroupName: "",
+    dispatchingGroupName: "",
     showBacklogForm: false,
     editingBacklogId: "",
     confirmDeleteBacklogId: "",
@@ -3348,6 +3516,16 @@ textarea {
     viewTasks: document.getElementById("view-tasks"),
     viewRoles: document.getElementById("view-roles"),
     viewSettings: document.getElementById("view-settings"),
+    btnNewGroup: document.getElementById("btn-new-group"),
+    blGroupDatalist: document.getElementById("bl-group-datalist"),
+    groupForm: document.getElementById("group-form"),
+    gfFormTitle: document.getElementById("gf-form-title"),
+    btnCloseGroupForm: document.getElementById("btn-close-group-form"),
+    btnCancelGroupForm: document.getElementById("btn-cancel-group-form"),
+    btnSaveGroupForm: document.getElementById("btn-save-group-form"),
+    gfName: document.getElementById("gf-name"),
+    gfColor: document.getElementById("gf-color"),
+    gfDesc: document.getElementById("gf-desc"),
     btnNewBacklog: document.getElementById("btn-new-backlog"),
     backlogForm: document.getElementById("backlog-form"),
     blFormTitle: document.getElementById("bl-form-title"),
@@ -3355,6 +3533,7 @@ textarea {
     btnCancelBlForm: document.getElementById("btn-cancel-bl-form"),
     btnSaveBlForm: document.getElementById("btn-save-bl-form"),
     blTitle: document.getElementById("bl-title"),
+    blGroup: document.getElementById("bl-group"),
     blProject: document.getElementById("bl-project"),
     blPriority: document.getElementById("bl-priority"),
     blStatus: document.getElementById("bl-status"),
@@ -3363,7 +3542,16 @@ textarea {
     blDesc: document.getElementById("bl-desc"),
     blNotes: document.getElementById("bl-notes"),
     backlogKpi: document.getElementById("backlog-kpi"),
+    backlogBatchBar: document.getElementById("backlog-batch-bar"),
+    blBatchCount: document.getElementById("bl-batch-count"),
+    blBatchGroupInput: document.getElementById("bl-batch-group-input"),
+    btnBlBatchMove: document.getElementById("btn-bl-batch-move"),
+    btnBlBatchUngroup: document.getElementById("btn-bl-batch-ungroup"),
+    btnBlBatchClear: document.getElementById("btn-bl-batch-clear"),
     backlogFilters: document.getElementById("backlog-filters"),
+    btnBlViewGrouped: document.getElementById("btn-bl-view-grouped"),
+    btnBlViewFlat: document.getElementById("btn-bl-view-flat"),
+    backlogGroupFilter: document.getElementById("backlog-group-filter"),
     backlogProjectFilter: document.getElementById("backlog-project-filter"),
     backlogTagFilter: document.getElementById("backlog-tag-filter"),
     backlogSearch: document.getElementById("backlog-search"),
@@ -5848,6 +6036,24 @@ textarea {
     els.blProject.innerHTML = opts.join("");
   }
 
+  function openGroupForm(prefill = null) {
+    state.showGroupForm = true;
+    state.editingGroupOldName = prefill?.name || "";
+    els.gfFormTitle.textContent = state.editingGroupOldName ? `重命名 / 编辑分组 · ${state.editingGroupOldName}` : "新建需求分组";
+    els.btnSaveGroupForm.textContent = state.editingGroupOldName ? "保存分组修改" : "创建分组";
+    els.gfName.value = prefill?.name || "";
+    els.gfColor.value = prefill?.color || "";
+    els.gfDesc.value = prefill?.description || "";
+    els.groupForm.classList.remove("hidden");
+    window.setTimeout(() => els.gfName.focus(), 20);
+  }
+
+  function closeGroupForm() {
+    state.showGroupForm = false;
+    state.editingGroupOldName = "";
+    els.groupForm.classList.add("hidden");
+  }
+
   function openBacklogForm(prefill = null) {
     state.showBacklogForm = true;
     state.editingBacklogId = prefill?.id || "";
@@ -5855,6 +6061,9 @@ textarea {
     els.blFormTitle.textContent = state.editingBacklogId ? `编辑需求单 · ${state.editingBacklogId}` : "新建需求单";
     els.btnSaveBlForm.textContent = state.editingBacklogId ? "保存修改" : "存入需求池";
     els.blTitle.value = prefill?.title || "";
+    if (els.blGroup) {
+      els.blGroup.value = prefill?.groupName || (state.backlogGroupFilter && state.backlogGroupFilter !== "__ungrouped__" ? state.backlogGroupFilter : "");
+    }
     populateBacklogProjectSelect(prefill?.workspacePath || "");
     els.blPriority.value = prefill?.priority || "normal";
     els.blStatus.value = prefill?.status || "backlog";
@@ -5873,8 +6082,109 @@ textarea {
     els.backlogForm.classList.add("hidden");
   }
 
+  function renderBacklogBatchBar() {
+    if (!els.backlogBatchBar) return;
+    const cnt = state.selectedBacklogIds.size;
+    els.backlogBatchBar.classList.toggle("hidden", cnt === 0);
+    if (cnt > 0 && els.blBatchCount) {
+      els.blBatchCount.textContent = `已勾选 ${cnt} 条需求`;
+    }
+  }
+
+  function buildBacklogCardHtml(b, groupNames, showGroupChip) {
+    const accent = BACKLOG_STATUS_ACCENT[b.status] || "var(--ue-accent)";
+    const stChip = BACKLOG_STATUS_CHIP[b.status] || "";
+    const prChip = PRIORITY_CHIP[b.priority] || "";
+    const isConfirmDel = state.confirmDeleteBacklogId === b.id;
+    const isDispatching = state.dispatchingBacklogId === b.id;
+    const isExpanded = state.expandedBacklogIds.has(b.id);
+    const isSelected = state.selectedBacklogIds.has(b.id);
+    const rawDesc = b.description || "";
+    const isLong = rawDesc.length > 480;
+    const descSlice = isLong && !isExpanded ? rawDesc.slice(0, 420) + "\n\n……" : rawDesc;
+    const statusOpts = Object.entries(BACKLOG_STATUS_LABEL)
+      .map(([k, v]) => `<option value="${k}" ${b.status === k ? "selected" : ""}>${v}</option>`)
+      .join("");
+    const curGrp = b.groupName || "";
+    const grpSelectOpts =
+      `<option value="" ${!curGrp ? "selected" : ""}>分组：未分组</option>` +
+      groupNames
+        .map((gn) => `<option value="${escHtml(gn)}" ${curGrp === gn ? "selected" : ""}>组：${escHtml(gn)}</option>`)
+        .join("");
+    const tagsHtml = (b.tags || [])
+      .map((t) => `<span class="ue-chip sm">${escHtml(t)}</span>`)
+      .join("");
+    const dispatchLabel = b.status === "in_progress" || b.status === "done" ? "再次派发 →" : "派发给管理员 →";
+
+    const dispatchBox = isDispatching
+      ? `
+        <div class="ue-bl-dispatch-box">
+          <div style="font-size:11.5px;font-weight:600;color:var(--ue-text);">派发 ${escHtml(b.id)} 给最高管理员（先调研出《修改前说明》再报批）</div>
+          <input class="ue-input" type="text" data-bl-extra="${escHtml(b.id)}" placeholder="可选：补充本次特别要求（如：优先只做设计原型）…" />
+          <div class="ue-bl-form-row" style="justify-content:flex-end;">
+            <button class="ue-btn ue-btn-sm ue-btn-ghost" type="button" data-bl-cancel-dispatch="${escHtml(b.id)}">取消</button>
+            <button class="ue-btn ue-btn-sm ue-btn-primary" type="button" data-bl-confirm-dispatch="${escHtml(b.id)}">立即发送给管理员</button>
+          </div>
+        </div>
+      `
+      : "";
+
+    const delBtns = isConfirmDel
+      ? `
+        <button class="ue-btn ue-btn-sm ue-btn-danger" type="button" data-bl-confirm-del="${escHtml(b.id)}">确认删除</button>
+        <button class="ue-btn ue-btn-sm ue-btn-ghost" type="button" data-bl-cancel-del="${escHtml(b.id)}">取消</button>
+      `
+      : `<button class="ue-btn ue-btn-sm ue-btn-ghost" type="button" data-bl-ask-del="${escHtml(b.id)}">删除</button>`;
+
+    return `
+      <article class="ue-flat-card ${isSelected ? "is-selected" : ""}" style="--card-accent:${accent};">
+        <div class="ue-card-top">
+          <div class="ue-card-title">
+            <input class="ue-bl-check" type="checkbox" data-bl-select="${escHtml(b.id)}" ${isSelected ? "checked" : ""} title="勾选以批量移入/移出分组" />
+            <span class="ue-mono" style="color:var(--ue-accent);margin-right:6px;">${escHtml(b.id)}</span>
+            <span>${escHtml(b.title)}</span>
+          </div>
+          <span class="ue-chip ${stChip}">${escHtml(BACKLOG_STATUS_LABEL[b.status] || b.status)}</span>
+        </div>
+        <div class="ue-card-meta">
+          <span class="ue-chip sm ${prChip}">优先级：${escHtml(PRIORITY_LABEL[b.priority] || b.priority)}</span>
+          ${showGroupChip && curGrp ? `<span class="ue-chip sm pre">${escHtml(curGrp)}</span>` : ""}
+          ${b.projectName ? `<span class="ue-chip sm info">${escHtml(b.projectName)}</span>` : ""}
+          ${tagsHtml}
+          ${b.sourceManagerId ? `<span class="ue-chip sm ue-mono" title="需求来源会话">来源 ${escHtml(b.sourceManagerId.slice(0, 6))}</span>` : ""}
+          ${b.dispatchedManagerId ? `<span class="ue-chip sm info ue-mono" title="已派发至总控会话">承接 ${escHtml(b.dispatchedManagerId.slice(0, 6))}</span>` : ""}
+          <span class="ue-mono">${formatTime(b.updatedAt)}</span>
+        </div>
+        ${
+          rawDesc
+            ? `<div class="ue-card-desc" style="white-space:normal;">${renderMarkdown(descSlice)}${
+                isLong
+                  ? `<button class="ue-expand-btn" type="button" data-bl-expand="${escHtml(b.id)}">${isExpanded ? "收起详情" : "展开完整需求"}</button>`
+                  : ""
+              }</div>`
+            : ""
+        }
+        ${b.notes ? `<div class="ue-card-review"><strong style="color:var(--ue-text);">备注：</strong>${escHtml(b.notes)}</div>` : ""}
+        ${dispatchBox}
+        <div class="ue-card-controls">
+          <button class="ue-btn ue-btn-sm ue-btn-primary" type="button" data-bl-open-dispatch="${escHtml(b.id)}">${dispatchLabel}</button>
+          <select class="ue-select" style="height:22px;font-size:11px;max-width:118px;" data-bl-quick-status="${escHtml(b.id)}" title="快捷变更状态">${statusOpts}</select>
+          <select class="ue-select" style="height:22px;font-size:11px;max-width:140px;" data-bl-quick-group="${escHtml(b.id)}" title="快捷切换所属分组">${grpSelectOpts}</select>
+          <button class="ue-btn ue-btn-sm ue-btn-subtle" type="button" data-bl-edit="${escHtml(b.id)}">编辑</button>
+          ${delBtns}
+        </div>
+      </article>
+    `;
+  }
+
   function renderBacklog() {
     const items = state.dashboard?.backlogItems || [];
+    const groups = state.dashboard?.backlogGroups || [];
+    const validIds = new Set(items.map((x) => x.id));
+    for (const sid of Array.from(state.selectedBacklogIds)) {
+      if (!validIds.has(sid)) state.selectedBacklogIds.delete(sid);
+    }
+
     const openCnt = items.filter((b) => b.status === "backlog" || b.status === "ready").length;
     const backlogCnt = items.filter((b) => b.status === "backlog").length;
     const readyCnt = items.filter((b) => b.status === "ready").length;
@@ -5882,14 +6192,30 @@ textarea {
     const doneCnt = items.filter((b) => b.status === "done").length;
     const archCnt = items.filter((b) => b.status === "archived").length;
 
+    els.groupForm.classList.toggle("hidden", !state.showGroupForm);
     els.backlogForm.classList.toggle("hidden", !state.showBacklogForm);
     if (state.showBacklogForm) renderBacklogTagPresets();
+    renderBacklogBatchBar();
+
+    // Update datalist with all group names
+    const groupNames = groups.map((g) => g.name);
+    for (const it of items) {
+      if (it.groupName && !groupNames.includes(it.groupName)) groupNames.push(it.groupName);
+    }
+    if (els.blGroupDatalist) {
+      els.blGroupDatalist.innerHTML = groupNames.map((gn) => `<option value="${escHtml(gn)}"></option>`).join("");
+    }
+
+    if (els.btnBlViewGrouped && els.btnBlViewFlat) {
+      els.btnBlViewGrouped.classList.toggle("active", state.backlogViewMode === "grouped");
+      els.btnBlViewFlat.classList.toggle("active", state.backlogViewMode === "flat");
+    }
 
     const kpis = [
       { id: "open", label: "BACKLOG & READY", val: openCnt, color: "var(--ue-chip-pre-fg)" },
       { id: "in_progress", label: "IN PROGRESS", val: inProgCnt, color: "var(--ue-accent)" },
       { id: "done", label: "DONE", val: doneCnt, color: "var(--ue-chip-ok-fg)" },
-      { id: "all", label: "ALL DEMANDS", val: items.length, color: "var(--ue-text)" },
+      { id: "all", label: `ALL (${groups.length} GROUPS)`, val: items.length, color: "var(--ue-text)" },
     ];
     els.backlogKpi.innerHTML = kpis
       .map(
@@ -5930,6 +6256,21 @@ textarea {
       };
     }
 
+    // Group filter select
+    if (els.backlogGroupFilter) {
+      const prevGrp = state.backlogGroupFilter;
+      const ungroupedCnt = items.filter((b) => !b.groupName).length;
+      els.backlogGroupFilter.innerHTML =
+        `<option value="">全部分组 (${groups.length})</option>` +
+        groups
+          .map(
+            (g) =>
+              `<option value="${escHtml(g.name)}" ${prevGrp === g.name ? "selected" : ""}>${escHtml(g.name)} (${g.totalCount ?? 0})</option>`
+          )
+          .join("") +
+        `<option value="__ungrouped__" ${prevGrp === "__ungrouped__" ? "selected" : ""}>未分组 (${ungroupedCnt})</option>`;
+    }
+
     // Project filter select
     const projSet = new Set();
     for (const p of state.dashboard?.knownProjects || []) {
@@ -5966,6 +6307,11 @@ textarea {
       } else if (state.backlogFilter !== "all" && b.status !== state.backlogFilter) {
         return false;
       }
+      if (state.backlogGroupFilter === "__ungrouped__") {
+        if (b.groupName) return false;
+      } else if (state.backlogGroupFilter && b.groupName !== state.backlogGroupFilter) {
+        return false;
+      }
       if (state.backlogProjectFilter && b.projectName !== state.backlogProjectFilter) {
         return false;
       }
@@ -5973,13 +6319,17 @@ textarea {
         return false;
       }
       if (q) {
-        const hay = `${b.id} ${b.title} ${b.description} ${(b.tags || []).join(" ")} ${b.projectName || ""} ${b.notes}`.toLowerCase();
+        const hay = `${b.id} ${b.title} ${b.description} ${(b.tags || []).join(" ")} ${b.groupName || ""} ${b.projectName || ""} ${b.notes}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
 
-    if (!filtered.length) {
+    const hasSecondaryFilter = Boolean(state.backlogProjectFilter || state.backlogTagFilter || q);
+    const showEmptyGroups = state.backlogViewMode === "grouped" && !hasSecondaryFilter && state.backlogGroupFilter !== "__ungrouped__";
+
+    if (!filtered.length && (!showEmptyGroups || !groups.length)) {
+      els.backlogGrid.className = "ue-card-grid";
       els.backlogGrid.innerHTML = `
         <div class="ue-hero-wrap" style="grid-column:1/-1;">
           <div class="ue-hero-card">
@@ -5987,97 +6337,273 @@ textarea {
               <div class="ue-hero-icon">${ICONS.file}</div>
               <div>
                 <div class="ue-hero-title">${items.length ? "当前筛选下暂无匹配需求单" : "需求池还是空的"}</div>
-                <div class="ue-hero-desc">点击右上角「+ 新建需求单」，或在「对话中心」点击消息上的「+ 收入需求池」，也可以直接对最高管理员说「把这个需求先记到需求池里」。</div>
+                <div class="ue-hero-desc">点击右上角「+ 新建分组」或「+ 新建需求单」，或在「对话中心」点击消息上的「+ 收入需求池」，也可以直接对最高管理员说「把这批需求记到 XX 组里」。</div>
               </div>
             </div>
-            <div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
               <button id="btn-empty-new-bl" class="ue-btn ue-btn-primary" type="button">+ 记录第一条需求单</button>
+              <button id="btn-empty-new-grp" class="ue-btn ue-btn-subtle" type="button">+ 先建一个分组</button>
             </div>
           </div>
         </div>
       `;
       const emptyBtn = document.getElementById("btn-empty-new-bl");
       if (emptyBtn) emptyBtn.onclick = () => openBacklogForm();
+      const emptyGrpBtn = document.getElementById("btn-empty-new-grp");
+      if (emptyGrpBtn) emptyGrpBtn.onclick = () => openGroupForm();
       return;
     }
 
-    els.backlogGrid.innerHTML = filtered
-      .map((b) => {
-        const accent = BACKLOG_STATUS_ACCENT[b.status] || "var(--ue-accent)";
-        const stChip = BACKLOG_STATUS_CHIP[b.status] || "";
-        const prChip = PRIORITY_CHIP[b.priority] || "";
-        const isConfirmDel = state.confirmDeleteBacklogId === b.id;
-        const isDispatching = state.dispatchingBacklogId === b.id;
-        const isExpanded = state.expandedBacklogIds.has(b.id);
-        const rawDesc = b.description || "";
-        const isLong = rawDesc.length > 480;
-        const descSlice = isLong && !isExpanded ? rawDesc.slice(0, 420) + "\n\n……" : rawDesc;
-        const statusOpts = Object.entries(BACKLOG_STATUS_LABEL)
-          .map(([k, v]) => `<option value="${k}" ${b.status === k ? "selected" : ""}>${v}</option>`)
-          .join("");
-        const tagsHtml = (b.tags || [])
-          .map((t) => `<span class="ue-chip sm">${escHtml(t)}</span>`)
-          .join("");
-        const dispatchLabel = b.status === "in_progress" || b.status === "done" ? "再次派发 →" : "派发给管理员 →";
+    if (state.backlogViewMode === "flat") {
+      els.backlogGrid.className = "ue-card-grid";
+      els.backlogGrid.innerHTML = filtered.map((b) => buildBacklogCardHtml(b, groupNames, true)).join("");
+    } else {
+      els.backlogGrid.className = "ue-bl-groups-wrap";
+      const byGroup = new Map();
+      const ungrouped = [];
+      for (const b of filtered) {
+        if (b.groupName) {
+          if (!byGroup.has(b.groupName)) byGroup.set(b.groupName, []);
+          byGroup.get(b.groupName).push(b);
+        } else {
+          ungrouped.push(b);
+        }
+      }
 
-        const dispatchBox = isDispatching
-          ? `
-            <div class="ue-bl-dispatch-box">
-              <div style="font-size:11.5px;font-weight:600;color:var(--ue-text);">派发 ${escHtml(b.id)} 给最高管理员（先调研出《修改前说明》再报批）</div>
-              <input class="ue-input" type="text" data-bl-extra="${escHtml(b.id)}" placeholder="可选：补充本次特别要求（如：优先只做设计原型 / 派给陈默）…" />
-              <div class="ue-bl-form-row" style="justify-content:flex-end;">
-                <button class="ue-btn ue-btn-sm ue-btn-ghost" type="button" data-bl-cancel-dispatch="${escHtml(b.id)}">取消</button>
-                <button class="ue-btn ue-btn-sm ue-btn-primary" type="button" data-bl-confirm-dispatch="${escHtml(b.id)}">立即发送给管理员</button>
+      const sections = [];
+      const seenGroups = new Set();
+      for (const g of groups) {
+        if (state.backlogGroupFilter && state.backlogGroupFilter !== g.name) continue;
+        const gItems = byGroup.get(g.name) || [];
+        if (!gItems.length && !showEmptyGroups) continue;
+        seenGroups.add(g.name);
+        sections.push({ meta: g, items: gItems, isUngrouped: false });
+      }
+      for (const [gn, gItems] of byGroup.entries()) {
+        if (seenGroups.has(gn)) continue;
+        sections.push({
+          meta: { name: gn, description: "", color: "#339CFF", openCount: gItems.filter((x) => x.status === "backlog" || x.status === "ready").length },
+          items: gItems,
+          isUngrouped: false,
+        });
+      }
+      if (ungrouped.length > 0 || state.backlogGroupFilter === "__ungrouped__") {
+        sections.push({
+          meta: { name: "__ungrouped__", displayName: "未分组需求", description: "尚未归入任何分组的散落需求，可勾选卡片一键批量打组", color: "#8E8A9C" },
+          items: ungrouped,
+          isUngrouped: true,
+        });
+      }
+
+      els.backlogGrid.innerHTML = sections
+        .map((sec) => {
+          const gKey = sec.meta.name;
+          const gTitle = sec.isUngrouped ? sec.meta.displayName : gKey;
+          const collapsed = state.collapsedBacklogGroups.has(gKey);
+          const color = /^#[0-9a-fA-F]{6}$/.test(String(sec.meta.color || "")) ? sec.meta.color : "#339CFF";
+          const secOpen = sec.items.filter((x) => x.status === "backlog" || x.status === "ready").length;
+          const secProg = sec.items.filter((x) => x.status === "in_progress").length;
+          const secDone = sec.items.filter((x) => x.status === "done").length;
+          const allOpenInGroup = sec.isUngrouped ? 0 : Number(sec.meta.openCount ?? secOpen);
+          const isConfirmDelGrp = !sec.isUngrouped && state.confirmDeleteGroupName === gKey;
+          const isDispatchingGrp = !sec.isUngrouped && state.dispatchingGroupName === gKey;
+
+          const headActions = sec.isUngrouped
+            ? `<button class="ue-btn ue-btn-sm ue-btn-subtle" type="button" data-grp-add-item="">+ 新建需求</button>`
+            : isConfirmDelGrp
+              ? `
+                <button class="ue-btn ue-btn-sm ue-btn-danger" type="button" data-grp-confirm-del="${escHtml(gKey)}">确认解散（需求保留为未分组）</button>
+                <button class="ue-btn ue-btn-sm ue-btn-ghost" type="button" data-grp-cancel-del="${escHtml(gKey)}">取消</button>
+              `
+              : `
+                <button class="ue-btn ue-btn-sm ue-btn-subtle" type="button" data-grp-add-item="${escHtml(gKey)}">+ 组内新建</button>
+                ${
+                  allOpenInGroup > 0
+                    ? `<button class="ue-btn ue-btn-sm ue-btn-primary" type="button" data-grp-open-dispatch="${escHtml(gKey)}">整组派发 (${allOpenInGroup}) →</button>`
+                    : ""
+                }
+                <button class="ue-btn ue-btn-sm ue-btn-ghost" type="button" data-grp-edit="${escHtml(gKey)}">编辑</button>
+                <button class="ue-btn ue-btn-sm ue-btn-ghost" type="button" data-grp-ask-del="${escHtml(gKey)}">解散</button>
+              `;
+
+          const grpDispatchBox = isDispatchingGrp
+            ? `
+              <div class="ue-bl-dispatch-box" style="margin:10px 12px 0;">
+                <div style="font-size:11.5px;font-weight:600;color:var(--ue-text);">整组派发【${escHtml(gKey)}】下全部 ${allOpenInGroup} 条待启动需求给最高管理员统筹推进</div>
+                <input class="ue-input" type="text" data-grp-extra="${escHtml(gKey)}" placeholder="可选：补充本次整组推进要求（如：先给出拆解方案和优先级排序）…" />
+                <div class="ue-bl-form-row" style="justify-content:flex-end;">
+                  <button class="ue-btn ue-btn-sm ue-btn-ghost" type="button" data-grp-cancel-dispatch="${escHtml(gKey)}">取消</button>
+                  <button class="ue-btn ue-btn-sm ue-btn-primary" type="button" data-grp-confirm-dispatch="${escHtml(gKey)}">立即整组派发</button>
+                </div>
               </div>
-            </div>
-          `
-          : "";
+            `
+            : "";
 
-        const delBtns = isConfirmDel
-          ? `
-            <button class="ue-btn ue-btn-sm ue-btn-danger" type="button" data-bl-confirm-del="${escHtml(b.id)}">确认删除</button>
-            <button class="ue-btn ue-btn-sm ue-btn-ghost" type="button" data-bl-cancel-del="${escHtml(b.id)}">取消</button>
-          `
-          : `<button class="ue-btn ue-btn-sm ue-btn-ghost" type="button" data-bl-ask-del="${escHtml(b.id)}">删除</button>`;
-
-        return `
-          <article class="ue-flat-card" style="--card-accent:${accent};">
-            <div class="ue-card-top">
-              <div class="ue-card-title">
-                <span class="ue-mono" style="color:var(--ue-accent);margin-right:6px;">${escHtml(b.id)}</span>
-                <span>${escHtml(b.title)}</span>
+          const bodyHtml = collapsed
+            ? ""
+            : `
+              ${grpDispatchBox}
+              <div class="ue-bl-group-body">
+                ${
+                  sec.items.length
+                    ? `<div class="ue-card-grid">${sec.items.map((b) => buildBacklogCardHtml(b, groupNames, false)).join("")}</div>`
+                    : `<div class="ue-bl-group-empty">该分组在当前筛选下暂无需求单。可点击右上角「+ 组内新建」，或勾选其他需求卡片批量移入此组。</div>`
+                }
               </div>
-              <span class="ue-chip ${stChip}">${escHtml(BACKLOG_STATUS_LABEL[b.status] || b.status)}</span>
-            </div>
-            <div class="ue-card-meta">
-              <span class="ue-chip sm ${prChip}">优先级：${escHtml(PRIORITY_LABEL[b.priority] || b.priority)}</span>
-              ${b.projectName ? `<span class="ue-chip sm info">${escHtml(b.projectName)}</span>` : ""}
-              ${tagsHtml}
-              ${b.sourceManagerId ? `<span class="ue-chip sm ue-mono" title="需求来源会话">来源 ${escHtml(b.sourceManagerId.slice(0, 6))}</span>` : ""}
-              ${b.dispatchedManagerId ? `<span class="ue-chip sm info ue-mono" title="已派发至总控会话">承接 ${escHtml(b.dispatchedManagerId.slice(0, 6))}</span>` : ""}
-              <span class="ue-mono">${formatTime(b.updatedAt)}</span>
-            </div>
-            ${
-              rawDesc
-                ? `<div class="ue-card-desc" style="white-space:normal;">${renderMarkdown(descSlice)}${
-                    isLong
-                      ? `<button class="ue-expand-btn" type="button" data-bl-expand="${escHtml(b.id)}">${isExpanded ? "收起详情" : "展开完整需求"}</button>`
-                      : ""
-                  }</div>`
-                : ""
-            }
-            ${b.notes ? `<div class="ue-card-review"><strong style="color:var(--ue-text);">备注：</strong>${escHtml(b.notes)}</div>` : ""}
-            ${dispatchBox}
-            <div class="ue-card-controls">
-              <button class="ue-btn ue-btn-sm ue-btn-primary" type="button" data-bl-open-dispatch="${escHtml(b.id)}">${dispatchLabel}</button>
-              <select class="ue-select" style="height:22px;font-size:11px;" data-bl-quick-status="${escHtml(b.id)}" title="快捷变更状态">${statusOpts}</select>
-              <button class="ue-btn ue-btn-sm ue-btn-subtle" type="button" data-bl-edit="${escHtml(b.id)}">编辑</button>
-              ${delBtns}
-            </div>
-          </article>
-        `;
-      })
-      .join("");
+            `;
+
+          return `
+            <section class="ue-bl-group-sec ${collapsed ? "is-collapsed" : ""}" style="--grp-accent:${color};">
+              <div class="ue-bl-group-head" data-grp-toggle="${escHtml(gKey)}">
+                <div class="ue-bl-group-left">
+                  <span class="ue-bl-group-chev">${ICONS.chevRight}</span>
+                  <span class="ue-mini-dot" style="background:${color};"></span>
+                  <span class="ue-bl-group-name">${escHtml(gTitle)}</span>
+                  <span class="ue-chip sm ue-mono">${sec.items.length} 条</span>
+                  ${secOpen > 0 ? `<span class="ue-chip sm pre">待启动 ${secOpen}</span>` : ""}
+                  ${secProg > 0 ? `<span class="ue-chip sm info">推进中 ${secProg}</span>` : ""}
+                  ${secDone > 0 ? `<span class="ue-chip sm ok">已完成 ${secDone}</span>` : ""}
+                  ${sec.meta.description ? `<span class="ue-bl-group-desc" title="${escHtml(sec.meta.description)}">${escHtml(sec.meta.description)}</span>` : ""}
+                </div>
+                <div class="ue-bl-group-actions">${headActions}</div>
+              </div>
+              ${bodyHtml}
+            </section>
+          `;
+        })
+        .join("");
+    }
+
+    // Group header interactions
+    for (const hd of els.backlogGrid.querySelectorAll("[data-grp-toggle]")) {
+      hd.onclick = (ev) => {
+        if (ev.target.closest("button, input, select")) return;
+        const gKey = hd.getAttribute("data-grp-toggle") || "";
+        if (!gKey) return;
+        if (state.collapsedBacklogGroups.has(gKey)) state.collapsedBacklogGroups.delete(gKey);
+        else state.collapsedBacklogGroups.add(gKey);
+        renderBacklog();
+      };
+    }
+    for (const btn of els.backlogGrid.querySelectorAll("[data-grp-add-item]")) {
+      btn.onclick = (ev) => {
+        ev.stopPropagation();
+        const gName = btn.getAttribute("data-grp-add-item") || "";
+        openBacklogForm({ groupName: gName });
+      };
+    }
+    for (const btn of els.backlogGrid.querySelectorAll("[data-grp-edit]")) {
+      btn.onclick = (ev) => {
+        ev.stopPropagation();
+        const gName = btn.getAttribute("data-grp-edit") || "";
+        const target = groups.find((x) => x.name === gName);
+        if (target) openGroupForm(target);
+      };
+    }
+    for (const btn of els.backlogGrid.querySelectorAll("[data-grp-ask-del]")) {
+      btn.onclick = (ev) => {
+        ev.stopPropagation();
+        state.confirmDeleteGroupName = btn.getAttribute("data-grp-ask-del") || "";
+        state.dispatchingGroupName = "";
+        renderBacklog();
+      };
+    }
+    for (const btn of els.backlogGrid.querySelectorAll("[data-grp-cancel-del]")) {
+      btn.onclick = (ev) => {
+        ev.stopPropagation();
+        state.confirmDeleteGroupName = "";
+        renderBacklog();
+      };
+    }
+    for (const btn of els.backlogGrid.querySelectorAll("[data-grp-confirm-del]")) {
+      btn.onclick = async (ev) => {
+        ev.stopPropagation();
+        const gName = btn.getAttribute("data-grp-confirm-del") || "";
+        try {
+          const res = await callTool("ui_delete_backlog_group", { name: gName });
+          if (res?.dashboard) state.dashboard = res.dashboard;
+          if (state.backlogGroupFilter === gName) state.backlogGroupFilter = "";
+          state.confirmDeleteGroupName = "";
+          const moved = res?.result?.ungroupedCount ?? 0;
+          showToast(`已解散分组「${gName}」（${moved} 条需求已安全保留在未分组）`, "info");
+          renderHeaderAndStatusBar();
+          renderBacklog();
+        } catch (err) {
+          showToast(`解散失败：${err instanceof Error ? err.message : String(err)}`, "error");
+        }
+      };
+    }
+    for (const btn of els.backlogGrid.querySelectorAll("[data-grp-open-dispatch]")) {
+      btn.onclick = (ev) => {
+        ev.stopPropagation();
+        const gName = btn.getAttribute("data-grp-open-dispatch") || "";
+        state.dispatchingGroupName = state.dispatchingGroupName === gName ? "" : gName;
+        state.confirmDeleteGroupName = "";
+        state.collapsedBacklogGroups.delete(gName);
+        renderBacklog();
+      };
+    }
+    for (const btn of els.backlogGrid.querySelectorAll("[data-grp-cancel-dispatch]")) {
+      btn.onclick = () => {
+        state.dispatchingGroupName = "";
+        renderBacklog();
+      };
+    }
+    for (const btn of els.backlogGrid.querySelectorAll("[data-grp-confirm-dispatch]")) {
+      btn.onclick = async () => {
+        const gName = btn.getAttribute("data-grp-confirm-dispatch") || "";
+        const extraInp = els.backlogGrid.querySelector(`[data-grp-extra="${CSS.escape(gName)}"]`);
+        const extraText = extraInp ? extraInp.value.trim() : "";
+        const activeMgrId = state.managerChat?.manager?.conversationId || state.dashboard?.activeManagerId || undefined;
+        try {
+          const res = await callTool("ui_dispatch_backlog_group", {
+            group_name: gName,
+            extra_instruction: extraText,
+            manager_conversation_id: activeMgrId,
+          });
+          if (res?.dashboard) state.dashboard = res.dashboard;
+          if (res?.managerChat) state.managerChat = res.managerChat;
+          state.dispatchingGroupName = "";
+          state.selectedChannel = CHANNEL_MANAGER;
+          state.lastRenderSignature = "";
+          const cnt = res?.result?.dispatchedCount ?? 0;
+          showToast(`已整组派发【${gName}】共 ${cnt} 条需求给最高管理员`, "success");
+          switchView("im");
+          renderAll(true);
+          schedulePoll(700);
+        } catch (err) {
+          showToast(`整组派发失败：${err instanceof Error ? err.message : String(err)}`, "error");
+        }
+      };
+    }
+
+    // Bind checkboxes & quick group switcher on cards
+    for (const cb of els.backlogGrid.querySelectorAll("[data-bl-select]")) {
+      cb.onchange = () => {
+        const id = cb.getAttribute("data-bl-select") || "";
+        if (!id) return;
+        if (cb.checked) state.selectedBacklogIds.add(id);
+        else state.selectedBacklogIds.delete(id);
+        const card = cb.closest(".ue-flat-card");
+        if (card) card.classList.toggle("is-selected", cb.checked);
+        renderBacklogBatchBar();
+      };
+    }
+    for (const sel of els.backlogGrid.querySelectorAll("[data-bl-quick-group]")) {
+      sel.onchange = async () => {
+        const id = sel.getAttribute("data-bl-quick-group") || "";
+        const targetGrp = sel.value;
+        try {
+          const res = await callTool("ui_update_backlog_item", { item_id: id, group_name: targetGrp });
+          if (res?.dashboard) state.dashboard = res.dashboard;
+          showToast(targetGrp ? `已将 ${id} 移入分组「${targetGrp}」` : `已将 ${id} 移出分组`, "success");
+          renderHeaderAndStatusBar();
+          renderBacklog();
+        } catch (err) {
+          showToast(`切组失败：${err instanceof Error ? err.message : String(err)}`, "error");
+        }
+      };
+    }
 
     // Bind file links inside backlog markdown
     for (const btn of els.backlogGrid.querySelectorAll("[data-open-file]")) {
@@ -6659,7 +7185,10 @@ textarea {
             activeTag === "SELECT" ||
             activeTag === "TEXTAREA" ||
             state.showBacklogForm ||
-            Boolean(state.dispatchingBacklogId))) ||
+            state.showGroupForm ||
+            Boolean(state.dispatchingBacklogId) ||
+            Boolean(state.dispatchingGroupName) ||
+            state.selectedBacklogIds.size > 0)) ||
         (state.activeView === "roles" && state.showRoleForm);
       if (editingBoard) {
         renderHeaderAndStatusBar();
@@ -6717,6 +7246,113 @@ textarea {
       state.filePreview = null;
       renderFileDrawer();
     };
+    if (els.btnNewGroup) {
+      els.btnNewGroup.onclick = () => {
+        if (state.showGroupForm && !state.editingGroupOldName) closeGroupForm();
+        else openGroupForm();
+      };
+    }
+    if (els.btnCloseGroupForm) els.btnCloseGroupForm.onclick = closeGroupForm;
+    if (els.btnCancelGroupForm) els.btnCancelGroupForm.onclick = closeGroupForm;
+    if (els.groupForm) {
+      els.groupForm.onsubmit = async (ev) => {
+        ev.preventDefault();
+        const name = els.gfName.value.trim();
+        if (!name) {
+          showToast("请先填写分组名称", "error");
+          els.gfName.focus();
+          return;
+        }
+        try {
+          const res = await callTool("ui_upsert_backlog_group", {
+            name,
+            old_name: state.editingGroupOldName || "",
+            description: els.gfDesc.value.trim(),
+            color: els.gfColor.value,
+          });
+          if (res?.dashboard) state.dashboard = res.dashboard;
+          if (state.editingGroupOldName && state.backlogGroupFilter === state.editingGroupOldName) {
+            state.backlogGroupFilter = name;
+          }
+          const wasEdit = Boolean(state.editingGroupOldName);
+          closeGroupForm();
+          showToast(wasEdit ? `已更新分组「${name}」` : `已创建需求分组「${name}」`, "success");
+          renderHeaderAndStatusBar();
+          renderBacklog();
+        } catch (err) {
+          showToast(`保存分组失败：${err instanceof Error ? err.message : String(err)}`, "error");
+        }
+      };
+    }
+    if (els.btnBlViewGrouped) {
+      els.btnBlViewGrouped.onclick = () => {
+        state.backlogViewMode = "grouped";
+        renderBacklog();
+      };
+    }
+    if (els.btnBlViewFlat) {
+      els.btnBlViewFlat.onclick = () => {
+        state.backlogViewMode = "flat";
+        renderBacklog();
+      };
+    }
+    if (els.backlogGroupFilter) {
+      els.backlogGroupFilter.onchange = () => {
+        state.backlogGroupFilter = els.backlogGroupFilter.value;
+        renderBacklog();
+      };
+    }
+    if (els.btnBlBatchMove) {
+      els.btnBlBatchMove.onclick = async () => {
+        const ids = Array.from(state.selectedBacklogIds);
+        const targetGrp = (els.blBatchGroupInput?.value || "").trim();
+        if (!ids.length) return;
+        if (!targetGrp) {
+          showToast("请选择已有分组或输入新分组名称", "error");
+          els.blBatchGroupInput?.focus();
+          return;
+        }
+        try {
+          const res = await callTool("ui_batch_assign_backlog_group", {
+            item_ids: ids,
+            group_name: targetGrp,
+          });
+          if (res?.dashboard) state.dashboard = res.dashboard;
+          state.selectedBacklogIds.clear();
+          if (els.blBatchGroupInput) els.blBatchGroupInput.value = "";
+          showToast(`已将 ${res?.result?.updatedCount ?? ids.length} 条需求移入分组「${targetGrp}」`, "success");
+          renderHeaderAndStatusBar();
+          renderBacklog();
+        } catch (err) {
+          showToast(`批量归组失败：${err instanceof Error ? err.message : String(err)}`, "error");
+        }
+      };
+    }
+    if (els.btnBlBatchUngroup) {
+      els.btnBlBatchUngroup.onclick = async () => {
+        const ids = Array.from(state.selectedBacklogIds);
+        if (!ids.length) return;
+        try {
+          const res = await callTool("ui_batch_assign_backlog_group", {
+            item_ids: ids,
+            group_name: "",
+          });
+          if (res?.dashboard) state.dashboard = res.dashboard;
+          state.selectedBacklogIds.clear();
+          showToast(`已将 ${res?.result?.updatedCount ?? ids.length} 条需求移出分组`, "info");
+          renderHeaderAndStatusBar();
+          renderBacklog();
+        } catch (err) {
+          showToast(`操作失败：${err instanceof Error ? err.message : String(err)}`, "error");
+        }
+      };
+    }
+    if (els.btnBlBatchClear) {
+      els.btnBlBatchClear.onclick = () => {
+        state.selectedBacklogIds.clear();
+        renderBacklog();
+      };
+    }
     els.btnNewBacklog.onclick = () => {
       if (state.showBacklogForm && !state.editingBacklogId) closeBacklogForm();
       else openBacklogForm();
@@ -6757,6 +7393,7 @@ textarea {
         tags: parseTagsInput(els.blTags.value),
         priority: els.blPriority.value,
         status: els.blStatus.value,
+        group_name: (els.blGroup?.value || "").trim(),
         workspace_path: chosenWs,
         project_name: chosenProj ? chosenProj.name : (chosenWs ? chosenWs.split(/[\\/]/).filter(Boolean).pop() || "" : ""),
         notes: els.blNotes.value.trim(),
@@ -6912,7 +7549,7 @@ textarea {
           if (res?.managerChat) state.managerChat = res.managerChat;
           const r = res?.result || {};
           showToast(
-            `导入成功：岗位 ${r.importedRoles || 0} 条、需求单 ${r.importedBacklog || 0} 条`,
+            `导入成功：岗位 ${r.importedRoles || 0} 条、需求分组 ${r.importedGroups || 0} 个、需求单 ${r.importedBacklog || 0} 条`,
             "success"
           );
           renderAll(false);

@@ -1076,8 +1076,8 @@ def build_manager_bootstrap_prompt(
         f"{clone_rule}"
         f"4. {model_rule}\n"
         f"{approval_rule}"
-        "6. **需求池（需求单）协作**：当用户提出暂不立即实施的功能需求（“先记到需求池/以后再做”）时，调用 `create_backlog_item` 记录为需求单（`REQ-xxx`）而非直接开工；"
-        "当用户点名某个 `REQ-xxx` 或要求查看需求池时，调用只读 `list_backlog` / `get_backlog_item` 调出完整上下文再推进，完工后可用 `update_backlog_item` 标记状态。\n"
+        "6. **需求池（需求单与分组）协作**：当用户提出暂不立即实施的功能需求（“先记到需求池/放到某某组里”）时，调用 `create_backlog_item`（可传 `group_name` 归组）记录为需求单（`REQ-xxx`）而非直接开工；"
+        "当用户点名某个 `REQ-xxx` 或要求查看需求池/某个分组时，调用只读 `list_backlog`（可传 `group` 筛选）/`get_backlog_item` 调出完整上下文再推进，完工后可用 `update_backlog_item` 标记状态。\n"
         "请直接回应下方用户的消息。\n"
         f"{BOOTSTRAP_END}\n\n"
         f"{BOSS_MSG_START}\n"
@@ -1935,6 +1935,15 @@ class TeamStore:
                     hidden_at TEXT NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS backlog_groups (
+                    name TEXT PRIMARY KEY,
+                    description TEXT NOT NULL DEFAULT '',
+                    color TEXT NOT NULL DEFAULT '',
+                    sort_order INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
                 CREATE TABLE IF NOT EXISTS backlog_items (
                     id TEXT PRIMARY KEY,
                     title TEXT NOT NULL,
@@ -1942,6 +1951,7 @@ class TeamStore:
                     tags_json TEXT NOT NULL DEFAULT '[]',
                     priority TEXT NOT NULL DEFAULT 'normal',
                     status TEXT NOT NULL DEFAULT 'backlog',
+                    group_name TEXT NOT NULL DEFAULT '',
                     project_name TEXT NOT NULL DEFAULT '',
                     workspace_path TEXT NOT NULL DEFAULT '',
                     source_manager_id TEXT NOT NULL DEFAULT '',
@@ -1977,6 +1987,7 @@ class TeamStore:
                 conn,
                 "backlog_items",
                 (
+                    ("group_name", "TEXT NOT NULL DEFAULT ''"),
                     ("project_name", "TEXT NOT NULL DEFAULT ''"),
                     ("workspace_path", "TEXT NOT NULL DEFAULT ''"),
                 ),
@@ -2477,6 +2488,7 @@ class TeamStore:
         prefs_clean = {k: prefs_full[k] for k in DEFAULT_PREFERENCES}
         custom_roles = self.list_custom_roles()
         backlog_items = self.list_backlog_items(include_archived=True)
+        backlog_groups = self.list_backlog_groups()
         with self._connect() as conn:
             hidden_ids = sorted(self._load_hidden_ids(conn))
         return {
@@ -2485,6 +2497,7 @@ class TeamStore:
             "exportedAt": utc_now_iso(),
             "preferences": prefs_clean,
             "customRoles": custom_roles,
+            "backlogGroups": backlog_groups,
             "backlogItems": backlog_items,
             "hiddenManagerIds": hidden_ids,
         }
@@ -2523,57 +2536,85 @@ class TeamStore:
                     imported_roles += 1
             self._save_custom_roles([by_id[k] for k in order])
 
+        imported_groups = 0
         imported_backlog = 0
+        raw_groups = bundle.get("backlogGroups")
         raw_backlog = bundle.get("backlogItems")
-        if isinstance(raw_backlog, list):
+        if isinstance(raw_groups, list) or isinstance(raw_backlog, list):
             now = utc_now_iso()
             with self._connect() as conn:
                 self._ensure_backlog_hydrated(conn)
                 if not merge:
-                    conn.execute("DELETE FROM backlog_items")
-                for it in raw_backlog:
-                    if not isinstance(it, dict):
-                        continue
-                    title = str(it.get("title") or "").strip()
-                    if not title:
-                        continue
-                    bid = str(it.get("id") or "").strip()
-                    if not bid:
-                        bid = self._next_code(conn, "backlog_items", "REQ", 3)
-                    tags = self._normalize_backlog_tags(it.get("tags"))
-                    prio = str(it.get("priority") or "normal").strip().lower()
-                    if prio not in VALID_PRIORITIES:
-                        prio = "normal"
-                    st = str(it.get("status") or "backlog").strip().lower()
-                    if st not in VALID_BACKLOG_STATUSES:
-                        st = "backlog"
-                    conn.execute(
-                        """
-                        INSERT OR REPLACE INTO backlog_items (
-                            id, title, description, tags_json, priority, status,
-                            project_name, workspace_path, source_manager_id,
-                            dispatched_manager_id, notes, created_at, updated_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        """,
-                        (
-                            bid,
-                            title,
-                            str(it.get("description") or "").strip(),
-                            json.dumps(tags, ensure_ascii=False),
-                            prio,
-                            st,
-                            str(it.get("projectName") or "").strip(),
-                            str(it.get("workspacePath") or "").strip(),
-                            str(it.get("sourceManagerId") or "").strip(),
-                            str(it.get("dispatchedManagerId") or "").strip(),
-                            str(it.get("notes") or "").strip(),
-                            str(it.get("createdAt") or now),
-                            str(it.get("updatedAt") or now),
-                        ),
-                    )
-                    imported_backlog += 1
+                    if isinstance(raw_backlog, list):
+                        conn.execute("DELETE FROM backlog_items")
+                    if isinstance(raw_groups, list):
+                        conn.execute("DELETE FROM backlog_groups")
+                if isinstance(raw_groups, list):
+                    for idx, grp in enumerate(raw_groups):
+                        if not isinstance(grp, dict):
+                            continue
+                        gname = self._normalize_group_name(grp.get("name"))
+                        if not gname:
+                            continue
+                        self._ensure_backlog_group_in_conn(
+                            conn,
+                            gname,
+                            description=str(grp.get("description") or "").strip(),
+                            color=str(grp.get("color") or "").strip(),
+                            sort_order=int(grp.get("sortOrder") or idx),
+                            now=now,
+                            overwrite_meta=True,
+                        )
+                        imported_groups += 1
+                if isinstance(raw_backlog, list):
+                    for it in raw_backlog:
+                        if not isinstance(it, dict):
+                            continue
+                        title = str(it.get("title") or "").strip()
+                        if not title:
+                            continue
+                        bid = str(it.get("id") or "").strip()
+                        if not bid:
+                            bid = self._next_code(conn, "backlog_items", "REQ", 3)
+                        tags = self._normalize_backlog_tags(it.get("tags"))
+                        prio = str(it.get("priority") or "normal").strip().lower()
+                        if prio not in VALID_PRIORITIES:
+                            prio = "normal"
+                        st = str(it.get("status") or "backlog").strip().lower()
+                        if st not in VALID_BACKLOG_STATUSES:
+                            st = "backlog"
+                        gname = self._normalize_group_name(it.get("groupName"))
+                        if gname:
+                            self._ensure_backlog_group_in_conn(conn, gname, now=now)
+                        conn.execute(
+                            """
+                            INSERT OR REPLACE INTO backlog_items (
+                                id, title, description, tags_json, priority, status,
+                                group_name, project_name, workspace_path, source_manager_id,
+                                dispatched_manager_id, notes, created_at, updated_at
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                bid,
+                                title,
+                                str(it.get("description") or "").strip(),
+                                json.dumps(tags, ensure_ascii=False),
+                                prio,
+                                st,
+                                gname,
+                                str(it.get("projectName") or "").strip(),
+                                str(it.get("workspacePath") or "").strip(),
+                                str(it.get("sourceManagerId") or "").strip(),
+                                str(it.get("dispatchedManagerId") or "").strip(),
+                                str(it.get("notes") or "").strip(),
+                                str(it.get("createdAt") or now),
+                                str(it.get("updatedAt") or now),
+                            ),
+                        )
+                        imported_backlog += 1
                 all_items = self._fetch_all_backlog_in_conn(conn)
-            self._write_backlog_backup(all_items)
+                all_groups = self._fetch_all_backlog_groups_in_conn(conn, items=all_items)
+            self._write_backlog_backup(all_items, all_groups)
 
         imported_hidden = 0
         raw_hidden = bundle.get("hiddenManagerIds")
@@ -2597,12 +2638,76 @@ class TeamStore:
         return {
             "importedPreferences": imported_prefs,
             "importedRoles": imported_roles,
+            "importedGroups": imported_groups,
             "importedBacklog": imported_backlog,
             "importedHiddenManagers": imported_hidden,
             "merge": bool(merge),
         }
 
-    # ---- Backlog (cross-project REQ-xxx task pool) ----
+    # ---- Backlog (cross-project REQ-xxx task pool + grouping) ----
+
+    @staticmethod
+    def _normalize_group_name(raw_name: Any) -> str:
+        text = re.sub(r"\s+", " ", str(raw_name or "")).strip()
+        return _truncate(text, 40) if text else ""
+
+    @staticmethod
+    def _pick_group_color(name: str, explicit_color: str = "") -> str:
+        clean = (explicit_color or "").strip()
+        if re.match(r"^#[0-9a-fA-F]{6}$", clean):
+            return clean
+        digest = hashlib.sha256((name or "group").encode("utf-8")).digest()
+        return AVATAR_PALETTE[digest[0] % len(AVATAR_PALETTE)]
+
+    def _ensure_backlog_group_in_conn(
+        self,
+        conn: sqlite3.Connection,
+        group_name: str,
+        *,
+        description: Optional[str] = None,
+        color: Optional[str] = None,
+        sort_order: Optional[int] = None,
+        now: Optional[str] = None,
+        overwrite_meta: bool = False,
+    ) -> str:
+        clean = self._normalize_group_name(group_name)
+        if not clean:
+            return ""
+        ts = now or utc_now_iso()
+        existing = conn.execute("SELECT * FROM backlog_groups WHERE name = ?", (clean,)).fetchone()
+        if existing:
+            if overwrite_meta:
+                next_desc = description.strip() if isinstance(description, str) else str(existing["description"] or "")
+                next_color = (
+                    self._pick_group_color(clean, color)
+                    if (isinstance(color, str) and color.strip())
+                    else (str(existing["color"] or "") or self._pick_group_color(clean))
+                )
+                next_order = int(sort_order) if sort_order is not None else int(existing["sort_order"] or 0)
+                conn.execute(
+                    """
+                    UPDATE backlog_groups
+                    SET description = ?, color = ?, sort_order = ?, updated_at = ?
+                    WHERE name = ?
+                    """,
+                    (next_desc, next_color, next_order, ts, clean),
+                )
+            return clean
+
+        if sort_order is None:
+            row_max = conn.execute("SELECT COALESCE(MAX(sort_order), -1) AS mx FROM backlog_groups").fetchone()
+            next_order = (int(row_max["mx"]) + 1) if row_max else 0
+        else:
+            next_order = int(sort_order)
+        final_color = self._pick_group_color(clean, color or "")
+        conn.execute(
+            """
+            INSERT INTO backlog_groups (name, description, color, sort_order, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (clean, (description or "").strip(), final_color, next_order, ts, ts),
+        )
+        return clean
 
     @staticmethod
     def _normalize_backlog_tags(raw_tags: Any) -> List[str]:
@@ -2638,6 +2743,7 @@ class TeamStore:
         keys = row.keys()
         ws = str(row["workspace_path"] or "") if "workspace_path" in keys else ""
         pname = str(row["project_name"] or "") if "project_name" in keys else ""
+        gname = str(row["group_name"] or "") if "group_name" in keys else ""
         if not pname and ws:
             pname = Path(ws).name
         return {
@@ -2647,6 +2753,7 @@ class TeamStore:
             "tags": [str(t) for t in parsed_tags if isinstance(t, str) and t.strip()],
             "priority": str(row["priority"] or "normal"),
             "status": str(row["status"] or "backlog"),
+            "groupName": gname,
             "projectName": pname,
             "workspacePath": ws,
             "sourceManagerId": str(row["source_manager_id"] or ""),
@@ -2656,27 +2763,65 @@ class TeamStore:
             "updatedAt": str(row["updated_at"]),
         }
 
-    def _read_backlog_backup(self) -> List[Dict[str, Any]]:
+    def _read_backlog_backup(self) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
         raw = self._read_json_file(self.backlog_backup_path)
-        items = raw.get("items") if isinstance(raw, dict) else raw
-        if isinstance(items, list):
-            return [it for it in items if isinstance(it, dict) and str(it.get("id") or "").strip()]
-        return []
+        items_raw = raw.get("items") if isinstance(raw, dict) else raw
+        groups_raw = raw.get("groups") if isinstance(raw, dict) else []
+        items = (
+            [it for it in items_raw if isinstance(it, dict) and str(it.get("id") or "").strip()]
+            if isinstance(items_raw, list)
+            else []
+        )
+        groups = (
+            [g for g in groups_raw if isinstance(g, dict) and str(g.get("name") or "").strip()]
+            if isinstance(groups_raw, list)
+            else []
+        )
+        return items, groups
 
-    def _write_backlog_backup(self, items: List[Dict[str, Any]]) -> None:
+    def _write_backlog_backup(
+        self,
+        items: List[Dict[str, Any]],
+        groups: Optional[List[Dict[str, Any]]] = None,
+    ) -> None:
+        clean_groups = [
+            {
+                "name": str(g.get("name") or ""),
+                "description": str(g.get("description") or ""),
+                "color": str(g.get("color") or ""),
+                "sortOrder": int(g.get("sortOrder") or 0),
+                "createdAt": str(g.get("createdAt") or ""),
+                "updatedAt": str(g.get("updatedAt") or ""),
+            }
+            for g in (groups or [])
+            if isinstance(g, dict) and str(g.get("name") or "").strip()
+        ]
         self._write_json_atomic(
             self.backlog_backup_path,
-            {"updatedAt": utc_now_iso(), "items": items},
+            {"updatedAt": utc_now_iso(), "groups": clean_groups, "items": items},
         )
 
     def _ensure_backlog_hydrated(self, conn: sqlite3.Connection) -> None:
-        cnt_row = conn.execute("SELECT COUNT(*) AS cnt FROM backlog_items").fetchone()
-        if cnt_row and int(cnt_row["cnt"]) > 0:
+        cnt_items = int(conn.execute("SELECT COUNT(*) AS cnt FROM backlog_items").fetchone()["cnt"])
+        cnt_groups = int(conn.execute("SELECT COUNT(*) AS cnt FROM backlog_groups").fetchone()["cnt"])
+        if cnt_items > 0 or cnt_groups > 0:
             return
-        backup_items = self._read_backlog_backup()
-        if not backup_items:
+        backup_items, backup_groups = self._read_backlog_backup()
+        if not backup_items and not backup_groups:
             return
         now = utc_now_iso()
+        for idx, grp in enumerate(backup_groups):
+            gname = self._normalize_group_name(grp.get("name"))
+            if gname:
+                self._ensure_backlog_group_in_conn(
+                    conn,
+                    gname,
+                    description=str(grp.get("description") or ""),
+                    color=str(grp.get("color") or ""),
+                    sort_order=int(grp.get("sortOrder") if grp.get("sortOrder") is not None else idx),
+                    now=str(grp.get("createdAt") or now),
+                    overwrite_meta=True,
+                )
         for it in backup_items:
             bid = str(it.get("id") or "").strip()
             title = str(it.get("title") or "").strip()
@@ -2689,13 +2834,16 @@ class TeamStore:
             st = str(it.get("status") or "backlog").strip()
             if st not in VALID_BACKLOG_STATUSES:
                 st = "backlog"
+            gname = self._normalize_group_name(it.get("groupName"))
+            if gname:
+                self._ensure_backlog_group_in_conn(conn, gname, now=now)
             conn.execute(
                 """
                 INSERT OR IGNORE INTO backlog_items (
                     id, title, description, tags_json, priority, status,
-                    project_name, workspace_path, source_manager_id,
+                    group_name, project_name, workspace_path, source_manager_id,
                     dispatched_manager_id, notes, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     bid,
@@ -2704,6 +2852,7 @@ class TeamStore:
                     json.dumps(tags, ensure_ascii=False),
                     prio,
                     st,
+                    gname,
                     str(it.get("projectName") or ""),
                     str(it.get("workspacePath") or ""),
                     str(it.get("sourceManagerId") or ""),
@@ -2741,12 +2890,209 @@ class TeamStore:
         ).fetchall()
         return [self._row_to_backlog(r) for r in rows]
 
+    def _fetch_all_backlog_groups_in_conn(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        items: Optional[List[Dict[str, Any]]] = None,
+    ) -> List[Dict[str, Any]]:
+        self._ensure_backlog_hydrated(conn)
+        all_items = items if items is not None else self._fetch_all_backlog_in_conn(conn)
+        # Ensure any group_name present on items has a backing group entry
+        now = utc_now_iso()
+        for it in all_items:
+            gn = self._normalize_group_name(it.get("groupName"))
+            if gn:
+                self._ensure_backlog_group_in_conn(conn, gn, now=now)
+
+        rows = conn.execute(
+            "SELECT * FROM backlog_groups ORDER BY sort_order ASC, created_at ASC, name ASC"
+        ).fetchall()
+        counts: Dict[str, Dict[str, int]] = {}
+        for it in all_items:
+            gn = str(it.get("groupName") or "")
+            if not gn:
+                continue
+            bucket = counts.setdefault(
+                gn,
+                {"total": 0, "open": 0, "in_progress": 0, "done": 0, "archived": 0},
+            )
+            bucket["total"] += 1
+            st = it.get("status")
+            if st in ("backlog", "ready"):
+                bucket["open"] += 1
+            elif st == "in_progress":
+                bucket["in_progress"] += 1
+            elif st == "done":
+                bucket["done"] += 1
+            elif st == "archived":
+                bucket["archived"] += 1
+
+        out: List[Dict[str, Any]] = []
+        for r in rows:
+            name = str(r["name"])
+            c = counts.get(name, {"total": 0, "open": 0, "in_progress": 0, "done": 0, "archived": 0})
+            out.append(
+                {
+                    "name": name,
+                    "description": str(r["description"] or ""),
+                    "color": str(r["color"] or "") or self._pick_group_color(name),
+                    "sortOrder": int(r["sort_order"] or 0),
+                    "totalCount": c["total"],
+                    "openCount": c["open"],
+                    "inProgressCount": c["in_progress"],
+                    "doneCount": c["done"],
+                    "archivedCount": c["archived"],
+                    "createdAt": str(r["created_at"]),
+                    "updatedAt": str(r["updated_at"]),
+                }
+            )
+        return out
+
+    def list_backlog_groups(self) -> List[Dict[str, Any]]:
+        with self._connect() as conn:
+            return self._fetch_all_backlog_groups_in_conn(conn)
+
+    def upsert_backlog_group(
+        self,
+        *,
+        name: str,
+        description: str = "",
+        color: str = "",
+        old_name: str = "",
+    ) -> Dict[str, Any]:
+        new_clean = self._normalize_group_name(name)
+        if not new_clean:
+            raise ValueError("分组名称不能为空。")
+        old_clean = self._normalize_group_name(old_name)
+        now = utc_now_iso()
+
+        with self._connect() as conn:
+            self._ensure_backlog_hydrated(conn)
+            if old_clean and old_clean != new_clean:
+                old_row = conn.execute("SELECT * FROM backlog_groups WHERE name = ?", (old_clean,)).fetchone()
+                target_exists = conn.execute("SELECT * FROM backlog_groups WHERE name = ?", (new_clean,)).fetchone()
+                conn.execute(
+                    "UPDATE backlog_items SET group_name = ?, updated_at = ? WHERE group_name = ?",
+                    (new_clean, now, old_clean),
+                )
+                if target_exists:
+                    # Merge into existing group and drop old row
+                    conn.execute("DELETE FROM backlog_groups WHERE name = ?", (old_clean,))
+                    if description or color:
+                        self._ensure_backlog_group_in_conn(
+                            conn,
+                            new_clean,
+                            description=description if description else str(target_exists["description"] or ""),
+                            color=color if color else str(target_exists["color"] or ""),
+                            now=now,
+                            overwrite_meta=True,
+                        )
+                elif old_row:
+                    next_desc = description.strip() if description != "" else str(old_row["description"] or "")
+                    next_color = (
+                        self._pick_group_color(new_clean, color)
+                        if color.strip()
+                        else (str(old_row["color"] or "") or self._pick_group_color(new_clean))
+                    )
+                    conn.execute(
+                        """
+                        UPDATE backlog_groups
+                        SET name = ?, description = ?, color = ?, updated_at = ?
+                        WHERE name = ?
+                        """,
+                        (new_clean, next_desc, next_color, now, old_clean),
+                    )
+                else:
+                    self._ensure_backlog_group_in_conn(
+                        conn,
+                        new_clean,
+                        description=description,
+                        color=color,
+                        now=now,
+                        overwrite_meta=True,
+                    )
+            else:
+                self._ensure_backlog_group_in_conn(
+                    conn,
+                    new_clean,
+                    description=description,
+                    color=color,
+                    now=now,
+                    overwrite_meta=True,
+                )
+            all_items = self._fetch_all_backlog_in_conn(conn)
+            all_groups = self._fetch_all_backlog_groups_in_conn(conn, items=all_items)
+            grp_obj = next(g for g in all_groups if g["name"] == new_clean)
+        self._write_backlog_backup(all_items, all_groups)
+        return {"group": grp_obj, "groups": all_groups}
+
+    def delete_backlog_group(self, name: str) -> Dict[str, Any]:
+        clean = self._normalize_group_name(name)
+        if not clean:
+            raise ValueError("分组名称不能为空。")
+        now = utc_now_iso()
+        with self._connect() as conn:
+            self._ensure_backlog_hydrated(conn)
+            cur = conn.execute(
+                "UPDATE backlog_items SET group_name = '', updated_at = ? WHERE group_name = ?",
+                (now, clean),
+            )
+            ungrouped_count = int(cur.rowcount or 0)
+            conn.execute("DELETE FROM backlog_groups WHERE name = ?", (clean,))
+            all_items = self._fetch_all_backlog_in_conn(conn)
+            all_groups = self._fetch_all_backlog_groups_in_conn(conn, items=all_items)
+        self._write_backlog_backup(all_items, all_groups)
+        return {
+            "deletedGroup": clean,
+            "ungroupedCount": ungrouped_count,
+            "groups": all_groups,
+        }
+
+    def batch_assign_backlog_group(
+        self,
+        item_ids: List[str],
+        group_name: str = "",
+    ) -> Dict[str, Any]:
+        cleaned_ids = [str(x).strip() for x in (item_ids or []) if str(x).strip()]
+        if not cleaned_ids:
+            raise ValueError("请至少选择一条需求单。")
+        target_group = self._normalize_group_name(group_name)
+        now = utc_now_iso()
+        updated_ids: List[str] = []
+        with self._connect() as conn:
+            self._ensure_backlog_hydrated(conn)
+            if target_group:
+                self._ensure_backlog_group_in_conn(conn, target_group, now=now)
+            for raw_id in cleaned_ids:
+                row = conn.execute(
+                    "SELECT id FROM backlog_items WHERE UPPER(id) = UPPER(?)", (raw_id,)
+                ).fetchone()
+                if not row:
+                    continue
+                exact_id = str(row["id"])
+                conn.execute(
+                    "UPDATE backlog_items SET group_name = ?, updated_at = ? WHERE id = ?",
+                    (target_group, now, exact_id),
+                )
+                updated_ids.append(exact_id)
+            all_items = self._fetch_all_backlog_in_conn(conn)
+            all_groups = self._fetch_all_backlog_groups_in_conn(conn, items=all_items)
+        self._write_backlog_backup(all_items, all_groups)
+        return {
+            "groupName": target_group,
+            "updatedIds": updated_ids,
+            "updatedCount": len(updated_ids),
+            "groups": all_groups,
+        }
+
     def list_backlog_items(
         self,
         *,
         status: Optional[str] = None,
         tag: Optional[str] = None,
         project: Optional[str] = None,
+        group: Optional[str] = None,
         query: Optional[str] = None,
         include_archived: bool = True,
     ) -> List[Dict[str, Any]]:
@@ -2756,6 +3102,7 @@ class TeamStore:
         st_filter = (status or "").strip().lower()
         tag_filter = (tag or "").strip().lower()
         proj_filter = (project or "").strip().lower()
+        grp_filter = (group or "").strip().lower()
         q_filter = (query or "").strip().lower()
         out: List[Dict[str, Any]] = []
         for it in items:
@@ -2773,8 +3120,15 @@ class TeamStore:
                 p_hay = f"{it['projectName']} {it['workspacePath']}".lower()
                 if proj_filter not in p_hay:
                     continue
+            if grp_filter and grp_filter != "all":
+                g_val = (it.get("groupName") or "").lower()
+                if grp_filter in ("__ungrouped__", "ungrouped", "未分组"):
+                    if g_val:
+                        continue
+                elif grp_filter not in g_val:
+                    continue
             if q_filter:
-                hay = f"{it['id']} {it['title']} {it['description']} {' '.join(it['tags'])} {it['projectName']} {it['notes']}".lower()
+                hay = f"{it['id']} {it['title']} {it['description']} {' '.join(it['tags'])} {it['groupName']} {it['projectName']} {it['notes']}".lower()
                 if q_filter not in hay:
                     continue
             out.append(it)
@@ -2801,6 +3155,7 @@ class TeamStore:
         tags: Any = None,
         priority: str = "normal",
         status: str = "backlog",
+        group_name: str = "",
         project_name: str = "",
         workspace_path: str = "",
         source_manager_id: str = "",
@@ -2816,10 +3171,13 @@ class TeamStore:
         if clean_status not in VALID_BACKLOG_STATUSES:
             raise ValueError(f"非法需求状态：{clean_status}")
         norm_tags = self._normalize_backlog_tags(tags)
+        clean_group = self._normalize_group_name(group_name)
         now = utc_now_iso()
 
         with self._connect() as conn:
             self._ensure_backlog_hydrated(conn)
+            if clean_group:
+                self._ensure_backlog_group_in_conn(conn, clean_group, now=now)
             item_id = self._next_code(conn, "backlog_items", "REQ", 3)
             src_mgr = (source_manager_id or "").strip()
             clean_ws = (workspace_path or "").strip()
@@ -2839,9 +3197,9 @@ class TeamStore:
                 """
                 INSERT INTO backlog_items (
                     id, title, description, tags_json, priority, status,
-                    project_name, workspace_path, source_manager_id,
+                    group_name, project_name, workspace_path, source_manager_id,
                     dispatched_manager_id, notes, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)
                 """,
                 (
                     item_id,
@@ -2850,6 +3208,7 @@ class TeamStore:
                     json.dumps(norm_tags, ensure_ascii=False),
                     clean_prio,
                     clean_status,
+                    clean_group,
                     clean_pname,
                     clean_ws,
                     src_mgr,
@@ -2859,8 +3218,9 @@ class TeamStore:
                 ),
             )
             all_items = self._fetch_all_backlog_in_conn(conn)
+            all_groups = self._fetch_all_backlog_groups_in_conn(conn, items=all_items)
             created = next(x for x in all_items if x["id"] == item_id)
-        self._write_backlog_backup(all_items)
+        self._write_backlog_backup(all_items, all_groups)
         return {"item": created}
 
     def update_backlog_item(
@@ -2872,6 +3232,7 @@ class TeamStore:
         tags: Any = None,
         priority: Optional[str] = None,
         status: Optional[str] = None,
+        group_name: Optional[str] = None,
         project_name: Optional[str] = None,
         workspace_path: Optional[str] = None,
         notes: Optional[str] = None,
@@ -2904,6 +3265,13 @@ class TeamStore:
             next_status = status.strip().lower() if status is not None else str(row["status"])
             if next_status not in VALID_BACKLOG_STATUSES:
                 raise ValueError(f"非法需求状态：{next_status}")
+            next_group = (
+                self._normalize_group_name(group_name)
+                if group_name is not None
+                else str(row["group_name"] or "")
+            )
+            if next_group:
+                self._ensure_backlog_group_in_conn(conn, next_group, now=now)
             next_ws = workspace_path.strip() if workspace_path is not None else str(row["workspace_path"] or "")
             next_pname = (
                 project_name.strip()
@@ -2920,7 +3288,7 @@ class TeamStore:
                 """
                 UPDATE backlog_items
                 SET title = ?, description = ?, tags_json = ?, priority = ?,
-                    status = ?, project_name = ?, workspace_path = ?,
+                    status = ?, group_name = ?, project_name = ?, workspace_path = ?,
                     notes = ?, dispatched_manager_id = ?, updated_at = ?
                 WHERE id = ?
                 """,
@@ -2930,6 +3298,7 @@ class TeamStore:
                     next_tags_json,
                     next_prio,
                     next_status,
+                    next_group,
                     next_pname,
                     next_ws,
                     next_notes,
@@ -2939,8 +3308,9 @@ class TeamStore:
                 ),
             )
             all_items = self._fetch_all_backlog_in_conn(conn)
+            all_groups = self._fetch_all_backlog_groups_in_conn(conn, items=all_items)
             updated = next(x for x in all_items if x["id"] == exact_id)
-        self._write_backlog_backup(all_items)
+        self._write_backlog_backup(all_items, all_groups)
         return {"item": updated}
 
     def delete_backlog_item(self, item_id: str) -> Dict[str, Any]:
@@ -2957,7 +3327,8 @@ class TeamStore:
             exact_id = str(row["id"])
             conn.execute("DELETE FROM backlog_items WHERE id = ?", (exact_id,))
             all_items = self._fetch_all_backlog_in_conn(conn)
-        self._write_backlog_backup(all_items)
+            all_groups = self._fetch_all_backlog_groups_in_conn(conn, items=all_items)
+        self._write_backlog_backup(all_items, all_groups)
         return {"deletedId": exact_id, "remainingCount": len(all_items)}
 
     def dispatch_backlog_item(
@@ -2984,6 +3355,8 @@ class TeamStore:
             f"- **优先级**：{prio_cn}",
             f"- **关联标签**：{tags_str}",
         ]
+        if item.get("groupName"):
+            lines.append(f"- **所属分组**：{item['groupName']}")
         if item.get("projectName"):
             lines.append(f"- **目标项目**：{item['projectName']}")
         if item["description"]:
@@ -3011,6 +3384,79 @@ class TeamStore:
         )
         return {
             "item": updated["item"],
+            "outboxItem": enqueued["outboxItem"],
+        }
+
+    def dispatch_backlog_group(
+        self,
+        group_name: str,
+        *,
+        extra_instruction: str = "",
+        manager_conversation_id: Optional[str] = None,
+        start_new: bool = False,
+    ) -> Dict[str, Any]:
+        clean_group = self._normalize_group_name(group_name)
+        if not clean_group:
+            raise ValueError("分组名称不能为空。")
+        open_items = [
+            it
+            for it in self.list_backlog_items(status="open", include_archived=False)
+            if (it.get("groupName") or "") == clean_group
+        ]
+        if not open_items:
+            raise ValueError(f"分组「{clean_group}」中没有处于待启动（搁置待做 / 已细化可做）状态的需求单。")
+
+        prefs = self.get_preferences()
+        prio_map = {"low": "低", "normal": "中", "high": "高", "urgent": "紧急"}
+        approval_clause = (
+            "（先只读调研并汇总统一的《修改前说明》向我报批，未经我明确同意不得直接改代码）"
+            if prefs.get("requireApprovalBeforeEdit", True)
+            else ""
+        )
+        lines = [
+            f"请从需求池提取分组 **【{clean_group}】** 下的全部 {len(open_items)} 条待启动需求单，统筹拆解依赖并安排推进{approval_clause}：",
+            "",
+        ]
+        primary_ws = ""
+        for idx, it in enumerate(open_items, start=1):
+            if not primary_ws and it.get("workspacePath"):
+                primary_ws = str(it["workspacePath"])
+            prio_cn = prio_map.get(it["priority"], it["priority"])
+            tags_str = " / ".join(it["tags"]) if it["tags"] else "未分类"
+            proj_suffix = f" · 项目：{it['projectName']}" if it.get("projectName") else ""
+            lines.append(f"### {idx}. `{it['id']}` 《{it['title']}》（优先级：{prio_cn} · 标签：{tags_str}{proj_suffix}）")
+            if it["description"]:
+                lines.append(it["description"])
+            if it["notes"]:
+                lines.append(f"- 备注：{it['notes']}")
+            lines.append("")
+
+        clean_extra = (extra_instruction or "").strip()
+        if clean_extra:
+            lines.append(f"- **本次补充要求**：{clean_extra}")
+            lines.append("")
+        ids_str = "、".join(f"`{it['id']}`" for it in open_items)
+        lines.append(f"各项交付验收完成后，请同步将对应需求单（{ids_str}）状态更新为 `done`。")
+
+        enqueued = self.enqueue_boss_message(
+            content="\n".join(lines),
+            target_manager_id=manager_conversation_id,
+            start_new=start_new,
+            workspace_path=primary_ws,
+        )
+        target_mgr = str(enqueued["outboxItem"].get("targetManagerId") or manager_conversation_id or "")
+        dispatched_items: List[Dict[str, Any]] = []
+        for it in open_items:
+            upd = self.update_backlog_item(
+                it["id"],
+                status="in_progress",
+                dispatched_manager_id=target_mgr,
+            )
+            dispatched_items.append(upd["item"])
+        return {
+            "groupName": clean_group,
+            "items": dispatched_items,
+            "dispatchedCount": len(dispatched_items),
             "outboxItem": enqueued["outboxItem"],
         }
 
@@ -5155,6 +5601,7 @@ class TeamStore:
             ).fetchall()
             messages = [self._row_to_message(r, emp_names) for r in msg_rows]
             backlog_items = self._fetch_all_backlog_in_conn(conn)
+            backlog_groups = self._fetch_all_backlog_groups_in_conn(conn, items=backlog_items)
 
         prefs = self.get_preferences()
         bridge = self.get_bridge_status()
@@ -5270,6 +5717,7 @@ class TeamStore:
             "backlogInProgressCount": sum(1 for b in backlog_items if b["status"] == "in_progress"),
             "backlogDoneCount": sum(1 for b in backlog_items if b["status"] == "done"),
             "backlogTotalCount": len(backlog_items),
+            "backlogGroupCount": len(backlog_groups),
             "totalMessages": sum(msg_counts.values()) + len(swarm_msgs),
             "pendingOutbox": bridge["pendingCount"],
             "swarmPosts": swarm_state["postCount"],
@@ -5314,6 +5762,7 @@ class TeamStore:
             "employees": employees,
             "tasks": tasks,
             "backlogItems": backlog_items,
+            "backlogGroups": backlog_groups,
             "backlogTags": role_catalog["backlogTags"],
             "messages": combined_messages,
             "roleTemplates": role_templates,

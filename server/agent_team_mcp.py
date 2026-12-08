@@ -29,7 +29,7 @@ from team_store import (  # noqa: E402
 
 APP_URI = "ui://agent-team/console.html"
 SERVER_NAME = PLUGIN_NAME
-SERVER_VERSION = "1.0.0"
+SERVER_VERSION = "1.1.0"
 DEFAULT_PROTOCOL_VERSION = "2025-03-26"
 SDK_PLACEHOLDER = "/*__MCP_EXT_APPS_SDK__*/"
 
@@ -244,11 +244,12 @@ class TeamMcpServer:
             {
                 "name": "list_backlog",
                 "title": "查询跨项目需求池列表",
-                "description": "只读查询搁置到需求池（任务池）中的所有需求单（REQ-xxx），支持按状态、项目、标签或关键词筛选。",
+                "description": "只读查询搁置到需求池（任务池）中的所有需求单（REQ-xxx）及分组概览，支持按状态、分组、项目、标签或关键词筛选。",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
                         "status": {"type": "string", "description": "all / open / backlog / ready / in_progress / done / archived"},
+                        "group": {"type": "string", "description": "可选：按所属分组名称筛选（传 __ungrouped__ 仅看未分组）。"},
                         "tag": {"type": "string"},
                         "project": {"type": "string", "description": "可选：按所属项目名称或路径筛选。"},
                         "query": {"type": "string"},
@@ -261,7 +262,7 @@ class TeamMcpServer:
             {
                 "name": "get_backlog_item",
                 "title": "读取单条需求单详情",
-                "description": "只读获取指定需求单（如 REQ-001）的完整需求正文、关联项目、标签、备注与状态。",
+                "description": "只读获取指定需求单（如 REQ-001）的完整需求正文、所属分组、关联项目、标签、备注与状态。",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -275,7 +276,7 @@ class TeamMcpServer:
             {
                 "name": "create_backlog_item",
                 "title": "新建需求单并存入需求池",
-                "description": "当用户提出暂不立即实施的功能需求时调用，自动分配 REQ-xxx 编号并持久化保存。",
+                "description": "当用户提出暂不立即实施的功能需求时调用，自动分配 REQ-xxx 编号并持久化保存，支持归入指定分组（不存在则自动建组）。",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -284,6 +285,7 @@ class TeamMcpServer:
                         "tags": {"type": "array", "items": {"type": "string"}},
                         "priority": {"type": "string", "enum": list(VALID_PRIORITIES)},
                         "status": {"type": "string", "enum": list(VALID_BACKLOG_STATUSES)},
+                        "group_name": {"type": "string", "description": "可选：需求分组名称，如「渲染管线 v0.2」；留空表示未分组。"},
                         "project_name": {"type": "string"},
                         "workspace_path": {"type": "string"},
                         "notes": {"type": "string"},
@@ -295,8 +297,8 @@ class TeamMcpServer:
             },
             {
                 "name": "update_backlog_item",
-                "title": "更新需求池需求单状态或内容",
-                "description": "更新需求池中已有需求单（REQ-xxx）的状态、优先级、所属项目、正文或备注。",
+                "title": "更新需求池需求单状态、分组或内容",
+                "description": "更新需求池中已有需求单（REQ-xxx）的状态、所属分组（传空字符串移出分组）、优先级、所属项目、正文或备注。",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -306,6 +308,7 @@ class TeamMcpServer:
                         "tags": {"type": "array", "items": {"type": "string"}},
                         "priority": {"type": "string", "enum": list(VALID_PRIORITIES)},
                         "status": {"type": "string", "enum": list(VALID_BACKLOG_STATUSES)},
+                        "group_name": {"type": "string", "description": "可选：变更所属分组名称；传空字符串表示移出分组。"},
                         "project_name": {"type": "string"},
                         "workspace_path": {"type": "string"},
                         "notes": {"type": "string"},
@@ -572,7 +575,7 @@ class TeamMcpServer:
             {
                 "name": "ui_create_backlog_item",
                 "title": "在控制台新建需求单",
-                "description": "创建一条需求单存入跨项目需求池。",
+                "description": "创建一条需求单存入跨项目需求池（支持归入分组）。",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -581,6 +584,7 @@ class TeamMcpServer:
                         "tags": {"type": "array", "items": {"type": "string"}},
                         "priority": {"type": "string", "enum": list(VALID_PRIORITIES)},
                         "status": {"type": "string", "enum": list(VALID_BACKLOG_STATUSES)},
+                        "group_name": {"type": "string"},
                         "project_name": {"type": "string"},
                         "workspace_path": {"type": "string"},
                         "notes": {"type": "string"},
@@ -593,7 +597,7 @@ class TeamMcpServer:
             {
                 "name": "ui_update_backlog_item",
                 "title": "在控制台更新需求单",
-                "description": "更新需求单的标题、详情、项目、标签、优先级、状态或备注。",
+                "description": "更新需求单的标题、详情、分组、项目、标签、优先级、状态或备注。",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -603,6 +607,7 @@ class TeamMcpServer:
                         "tags": {"type": "array", "items": {"type": "string"}},
                         "priority": {"type": "string", "enum": list(VALID_PRIORITIES)},
                         "status": {"type": "string", "enum": list(VALID_BACKLOG_STATUSES)},
+                        "group_name": {"type": "string"},
                         "project_name": {"type": "string"},
                         "workspace_path": {"type": "string"},
                         "notes": {"type": "string"},
@@ -635,6 +640,63 @@ class TeamMcpServer:
                         "start_new": {"type": "boolean"},
                     },
                     "required": ["item_id"],
+                },
+                "_meta": app_only,
+            },
+            {
+                "name": "ui_upsert_backlog_group",
+                "title": "新建或编辑需求池分组",
+                "description": "创建、重命名或修改需求池分组的简介与主题色。",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string"},
+                        "old_name": {"type": "string"},
+                        "description": {"type": "string"},
+                        "color": {"type": "string"},
+                    },
+                    "required": ["name"],
+                },
+                "_meta": app_only,
+            },
+            {
+                "name": "ui_delete_backlog_group",
+                "title": "解散需求池分组",
+                "description": "解散指定分组并将组内需求单安全退回「未分组」（不删除任何需求单）。",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {"name": {"type": "string"}},
+                    "required": ["name"],
+                },
+                "_meta": app_only,
+            },
+            {
+                "name": "ui_batch_assign_backlog_group",
+                "title": "批量将需求单移入或移出分组",
+                "description": "将多条 REQ-xxx 需求单一次性归入指定分组（group_name 为空时批量移出分组）。",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "item_ids": {"type": "array", "items": {"type": "string"}},
+                        "group_name": {"type": "string"},
+                    },
+                    "required": ["item_ids"],
+                },
+                "_meta": app_only,
+            },
+            {
+                "name": "ui_dispatch_backlog_group",
+                "title": "将整个分组的待启动需求批量派发给管理员",
+                "description": "打包指定分组下所有处于待启动状态的需求单发送给最高管理员并置为 in_progress。",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "group_name": {"type": "string"},
+                        "extra_instruction": {"type": "string"},
+                        "manager_conversation_id": {"type": "string"},
+                        "start_new": {"type": "boolean"},
+                    },
+                    "required": ["group_name"],
                 },
                 "_meta": app_only,
             },
@@ -791,12 +853,14 @@ class TeamMcpServer:
                         "title": b["title"],
                         "priority": b["priority"],
                         "status": b["status"],
+                        "groupName": b.get("groupName") or "",
                         "projectName": b["projectName"],
                         "tags": b["tags"],
                     }
                     for b in dashboard.get("backlogItems", [])
                     if b["status"] in ("backlog", "ready", "in_progress")
                 ][:20],
+                "backlogGroups": dashboard.get("backlogGroups", []),
                 "recentMessages": dashboard["messages"][-20:],
             }
             return {
@@ -809,23 +873,27 @@ class TeamMcpServer:
                 status=args.get("status"),
                 tag=args.get("tag"),
                 project=args.get("project"),
+                group=args.get("group"),
                 query=args.get("query"),
                 include_archived=bool(args.get("include_archived", False)),
             )
+            groups = self.store.list_backlog_groups()
             if not items:
                 text = "当前需求池为空（或无匹配条件的需求单）。"
             else:
                 lines = [
                     f"- `{b['id']}` [{b['status']} / {b['priority']}]"
+                    + (f" 【{b['groupName']}】" if b.get("groupName") else "")
                     + (f" [{b['projectName']}]" if b.get("projectName") else "")
                     + f" **{b['title']}**"
                     + (f"（{' / '.join(b['tags'])}）" if b["tags"] else "")
                     for b in items
                 ]
-                text = f"需求池共 {len(items)} 条需求单：\n" + "\n".join(lines)
+                grp_hint = f"（当前共 {len(groups)} 个分组）" if groups else ""
+                text = f"需求池共 {len(items)} 条需求单{grp_hint}：\n" + "\n".join(lines)
             return {
                 "content": [{"type": "text", "text": text}],
-                "structuredContent": {"items": items, "count": len(items)},
+                "structuredContent": {"items": items, "groups": groups, "count": len(items)},
             }
 
         if name == "get_backlog_item":
@@ -842,13 +910,15 @@ class TeamMcpServer:
                 tags=args.get("tags"),
                 priority=str(args.get("priority") or "normal"),
                 status=str(args.get("status") or "backlog"),
+                group_name=str(args.get("group_name") or ""),
                 project_name=str(args.get("project_name") or ""),
                 workspace_path=str(args.get("workspace_path") or ""),
                 source_manager_id=str(args.get("source_manager_id") or ""),
                 notes=str(args.get("notes") or ""),
             )
             b = data["item"]
-            text = f"已存入需求池：`{b['id']}`《{b['title']}》（优先级 `{b['priority']}`，状态 `{b['status']}`）。"
+            grp_note = f"，分组「{b['groupName']}」" if b.get("groupName") else ""
+            text = f"已存入需求池：`{b['id']}`《{b['title']}》（优先级 `{b['priority']}`，状态 `{b['status']}`{grp_note}）。"
             return {"content": [{"type": "text", "text": text}], "structuredContent": data}
 
         if name == "update_backlog_item":
@@ -859,12 +929,14 @@ class TeamMcpServer:
                 tags=args.get("tags"),
                 priority=args.get("priority"),
                 status=args.get("status"),
+                group_name=args["group_name"] if "group_name" in args else None,
                 project_name=args.get("project_name"),
                 workspace_path=args.get("workspace_path"),
                 notes=args.get("notes"),
             )
             b = data["item"]
-            text = f"已更新需求单 `{b['id']}`《{b['title']}》：状态 `{b['status']}`，优先级 `{b['priority']}`。"
+            grp_note = f"，分组「{b['groupName']}」" if b.get("groupName") else ""
+            text = f"已更新需求单 `{b['id']}`《{b['title']}》：状态 `{b['status']}`，优先级 `{b['priority']}`{grp_note}。"
             return {"content": [{"type": "text", "text": text}], "structuredContent": data}
 
         # --- App-only handlers ---
@@ -1104,6 +1176,7 @@ class TeamMcpServer:
                 tags=args.get("tags"),
                 priority=str(args.get("priority") or "normal"),
                 status=str(args.get("status") or "backlog"),
+                group_name=str(args.get("group_name") or ""),
                 project_name=str(args.get("project_name") or ""),
                 workspace_path=str(args.get("workspace_path") or ""),
                 source_manager_id=str(args.get("source_manager_id") or ""),
@@ -1123,6 +1196,7 @@ class TeamMcpServer:
                 tags=args.get("tags"),
                 priority=args.get("priority"),
                 status=args.get("status"),
+                group_name=args["group_name"] if "group_name" in args else None,
                 project_name=args.get("project_name"),
                 workspace_path=args.get("workspace_path"),
                 notes=args.get("notes"),
@@ -1154,6 +1228,63 @@ class TeamMcpServer:
                 "content": [{"type": "text", "text": "ok"}],
                 "structuredContent": {
                     "item": res["item"],
+                    "outboxItem": res["outboxItem"],
+                    "dashboard": dashboard,
+                    "managerChat": chat,
+                },
+            }
+
+        if name == "ui_upsert_backlog_group":
+            res = self.store.upsert_backlog_group(
+                name=str(args.get("name", "")),
+                old_name=str(args.get("old_name") or ""),
+                description=str(args.get("description") or ""),
+                color=str(args.get("color") or ""),
+            )
+            dashboard = self.store.get_dashboard(include_dismissed=True, message_limit=160)
+            return {
+                "content": [{"type": "text", "text": "ok"}],
+                "structuredContent": {"group": res["group"], "dashboard": dashboard},
+            }
+
+        if name == "ui_delete_backlog_group":
+            res = self.store.delete_backlog_group(str(args.get("name", "")))
+            dashboard = self.store.get_dashboard(include_dismissed=True, message_limit=160)
+            return {
+                "content": [{"type": "text", "text": "ok"}],
+                "structuredContent": {"result": res, "dashboard": dashboard},
+            }
+
+        if name == "ui_batch_assign_backlog_group":
+            raw_ids = args.get("item_ids")
+            ids_list = [str(x) for x in raw_ids] if isinstance(raw_ids, list) else []
+            res = self.store.batch_assign_backlog_group(
+                ids_list,
+                group_name=str(args.get("group_name") or ""),
+            )
+            dashboard = self.store.get_dashboard(include_dismissed=True, message_limit=160)
+            return {
+                "content": [{"type": "text", "text": "ok"}],
+                "structuredContent": {"result": res, "dashboard": dashboard},
+            }
+
+        if name == "ui_dispatch_backlog_group":
+            res = self.store.dispatch_backlog_group(
+                str(args.get("group_name", "")),
+                extra_instruction=str(args.get("extra_instruction") or ""),
+                manager_conversation_id=args.get("manager_conversation_id"),
+                start_new=bool(args.get("start_new", False)),
+            )
+            dashboard = self.store.get_dashboard(include_dismissed=True, message_limit=160)
+            chat = self.store.get_manager_chat(message_limit=120, transcript_limit=40)
+            return {
+                "content": [{"type": "text", "text": "ok"}],
+                "structuredContent": {
+                    "result": {
+                        "groupName": res["groupName"],
+                        "dispatchedCount": res["dispatchedCount"],
+                    },
+                    "items": res["items"],
                     "outboxItem": res["outboxItem"],
                     "dashboard": dashboard,
                     "managerChat": chat,
