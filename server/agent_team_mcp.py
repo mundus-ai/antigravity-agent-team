@@ -29,7 +29,7 @@ from team_store import (  # noqa: E402
 
 APP_URI = "ui://agent-team/console.html"
 SERVER_NAME = PLUGIN_NAME
-SERVER_VERSION = "1.1.0"
+SERVER_VERSION = "1.2.0"
 DEFAULT_PROTOCOL_VERSION = "2025-03-26"
 SDK_PLACEHOLDER = "/*__MCP_EXT_APPS_SDK__*/"
 

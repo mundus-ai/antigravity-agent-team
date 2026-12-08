@@ -77,6 +77,12 @@ html[data-theme="dark"] {
   --ue-idle-pill-bg: #27252E;
   --ue-idle-pill-fg: #9D99AB;
   --ue-idle-pill-border: #383542;
+  --ue-tl-line: #34313D;
+  --ue-tl-edit: #339CFF;
+  --ue-tl-cmd: #34D399;
+  --ue-tl-swarm: #A78BFA;
+  --ue-tl-read: #797587;
+  --ue-tl-reply: #F59E0B;
 }
 
 html[data-theme="light"] {
@@ -146,6 +152,12 @@ html[data-theme="light"] {
   --ue-idle-pill-bg: #ECEEF5;
   --ue-idle-pill-fg: #666276;
   --ue-idle-pill-border: #D6D9E4;
+  --ue-tl-line: #D7DAE5;
+  --ue-tl-edit: #1A70CC;
+  --ue-tl-cmd: #0D9468;
+  --ue-tl-swarm: #7C3AED;
+  --ue-tl-read: #918DA0;
+  --ue-tl-reply: #B45309;
 }
 
 * {
@@ -1310,6 +1322,525 @@ textarea {
   color: var(--ue-text-muted);
   font-style: italic;
   margin-top: 3px;
+}
+
+/* ---- Redesigned Semantic Live Trace Drawer (v1.2.0) ---- */
+.ue-trace-drawer.ue-trace-rich {
+  max-height: 56vh;
+  border-bottom: 1px solid var(--ue-border);
+  overflow: hidden;
+}
+.ue-tr-overview {
+  position: relative;
+  flex: 0 0 auto;
+  padding: 10px 14px 9px;
+  background: var(--ue-card);
+  border-bottom: 1px solid var(--ue-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ue-tr-overview.is-running::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--ue-aura);
+  background-size: 200% 100%;
+  animation: ueAuraSlide 2.6s linear infinite;
+}
+.ue-tr-ov-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ue-tr-focus-block {
+  min-width: 0;
+  flex: 1 1 280px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.ue-tr-focus-label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--ue-text-muted);
+}
+.ue-tr-focus-title {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--ue-text);
+  line-height: 1.38;
+}
+.ue-tr-ov-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.ue-tr-stat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 5px;
+  background: var(--ue-inset);
+  border: 1px solid var(--ue-subtle);
+  font-size: 11px;
+  color: var(--ue-text-sec);
+}
+.ue-tr-stat-pill strong {
+  color: var(--ue-text);
+  font-weight: 650;
+}
+.ue-tr-steps-box {
+  background: var(--ue-inset);
+  border: 1px solid var(--ue-subtle);
+  border-radius: 6px;
+  padding: 6px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ue-tr-steps-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  user-select: none;
+}
+.ue-tr-steps-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+.ue-tr-prog-track {
+  width: 68px;
+  height: 5px;
+  border-radius: 99px;
+  background: var(--ue-subtle);
+  overflow: hidden;
+  flex: 0 0 68px;
+}
+.ue-tr-prog-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: var(--ue-tl-cmd);
+  transition: width 220ms ease;
+}
+.ue-tr-steps-cur {
+  font-size: 11.5px;
+  color: var(--ue-text-sec);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ue-tr-steps-cur strong {
+  color: var(--ue-accent);
+  font-weight: 600;
+}
+.ue-tr-steps-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 4px 10px;
+  padding-top: 5px;
+  border-top: 1px solid var(--ue-subtle);
+}
+.ue-tr-step-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--ue-text-sec);
+  padding: 1px 0;
+}
+.ue-tr-step-row.is-done {
+  color: var(--ue-text-muted);
+}
+.ue-tr-step-row.is-active {
+  color: var(--ue-text);
+  font-weight: 600;
+}
+.ue-tr-step-ic {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9.5px;
+  flex: 0 0 15px;
+}
+.ue-tr-step-ic.done {
+  background: var(--ue-chip-ok-bg);
+  color: var(--ue-chip-ok-fg);
+  border: 1px solid var(--ue-chip-ok-border);
+}
+.ue-tr-step-ic.active {
+  background: var(--ue-chip-info-bg);
+  color: var(--ue-chip-info-fg);
+  border: 1px solid var(--ue-chip-info-border);
+}
+.ue-tr-step-ic.failed {
+  background: var(--ue-chip-err-bg);
+  color: var(--ue-chip-err-fg);
+  border: 1px solid var(--ue-chip-err-border);
+}
+.ue-tr-step-ic.pending {
+  background: var(--ue-card);
+  color: var(--ue-text-dim);
+  border: 1px solid var(--ue-subtle);
+}
+.ue-tr-subbar {
+  flex: 0 0 auto;
+  padding: 5px 14px;
+  background: var(--ue-panel);
+  border-bottom: 1px solid var(--ue-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ue-tr-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.ue-tr-tab {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ue-text-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.ue-tr-tab:hover {
+  background: var(--ue-hover);
+  color: var(--ue-text);
+}
+.ue-tr-tab.active {
+  background: var(--ue-sel-tint);
+  border-color: var(--ue-sel-border);
+  color: var(--ue-accent);
+  font-weight: 600;
+}
+.ue-tr-tab-cnt {
+  font-size: 10px;
+  padding: 0 5px;
+  border-radius: 99px;
+  background: var(--ue-inset);
+  color: var(--ue-text-muted);
+}
+.ue-tr-tab.active .ue-tr-tab-cnt {
+  background: rgba(51, 156, 255, 0.22);
+  color: var(--ue-accent);
+}
+.ue-tr-toggle-lbl {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--ue-text-muted);
+  cursor: pointer;
+  user-select: none;
+}
+.ue-tr-toggle-lbl input {
+  accent-color: var(--ue-accent);
+  cursor: pointer;
+  margin: 0;
+}
+.ue-tr-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 14px 12px;
+}
+.ue-tl-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-left: 17px;
+}
+.ue-tl-wrap::before {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 10px;
+  bottom: 10px;
+  width: 2px;
+  background: var(--ue-tl-line);
+  border-radius: 2px;
+}
+.ue-tl-node {
+  position: relative;
+}
+.ue-tl-dot {
+  position: absolute;
+  left: -16px;
+  top: 11px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--ue-tl-read);
+  border: 2px solid var(--ue-panel);
+  z-index: 2;
+}
+.ue-tl-node.cat-edit .ue-tl-dot { background: var(--ue-tl-edit); }
+.ue-tl-node.cat-cmd .ue-tl-dot { background: var(--ue-tl-cmd); }
+.ue-tl-node.cat-swarm .ue-tl-dot { background: var(--ue-tl-swarm); }
+.ue-tl-node.cat-reply .ue-tl-dot,
+.ue-tl-node.cat-input .ue-tl-dot { background: var(--ue-tl-reply); }
+.ue-tl-node.is-latest .ue-tl-dot { box-shadow: 0 0 0 3px var(--ue-sel-tint); }
+.ue-tl-card {
+  background: var(--ue-card);
+  border: 1px solid var(--ue-subtle);
+  border-left: 3px solid var(--ue-tl-read);
+  border-radius: 6px;
+  padding: 8px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ue-tl-node.cat-edit .ue-tl-card { border-left-color: var(--ue-tl-edit); }
+.ue-tl-node.cat-cmd .ue-tl-card { border-left-color: var(--ue-tl-cmd); }
+.ue-tl-node.cat-swarm .ue-tl-card { border-left-color: var(--ue-tl-swarm); }
+.ue-tl-node.cat-reply .ue-tl-card,
+.ue-tl-node.cat-input .ue-tl-card { border-left-color: var(--ue-tl-reply); }
+.ue-tl-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ue-tl-head-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.ue-tl-headline {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ue-text);
+}
+.ue-tl-head-right {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 10.5px;
+  color: var(--ue-text-dim);
+}
+.ue-tl-think-btn {
+  border: 1px solid var(--ue-subtle);
+  background: var(--ue-inset);
+  color: var(--ue-text-muted);
+  border-radius: 4px;
+  padding: 1px 6px;
+  font-size: 10px;
+  cursor: pointer;
+}
+.ue-tl-think-btn:hover {
+  color: var(--ue-text);
+  border-color: var(--ue-border);
+}
+.ue-tl-files-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.ue-tl-file-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid var(--ue-ctrl-border);
+  background: var(--ue-inset);
+  color: var(--ue-text);
+  font-size: 11px;
+  cursor: pointer;
+  transition: background 100ms ease, border-color 100ms ease, color 100ms ease;
+}
+.ue-tl-file-btn:hover {
+  background: var(--ue-sel-tint);
+  border-color: var(--ue-sel-border);
+  color: var(--ue-accent);
+}
+.ue-tl-file-dir {
+  color: var(--ue-text-muted);
+  font-size: 10.5px;
+}
+.ue-tl-file-btn:hover .ue-tl-file-dir {
+  color: var(--ue-accent);
+  opacity: 0.85;
+}
+.ue-tl-file-op {
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--ue-chip-info-bg);
+  color: var(--ue-chip-info-fg);
+}
+.ue-tl-file-op.new {
+  background: var(--ue-chip-ok-bg);
+  color: var(--ue-chip-ok-fg);
+}
+.ue-tl-cmd-box {
+  background: var(--ue-code-bg);
+  border: 1px solid var(--ue-subtle);
+  border-radius: 5px;
+  padding: 5px 8px;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: var(--ue-text-sec);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  overflow-x: auto;
+}
+.ue-tl-cmd-prompt {
+  color: var(--ue-tl-cmd);
+  user-select: none;
+  margin-right: 5px;
+}
+.ue-tl-msg-preview {
+  font-size: 11.5px;
+  color: var(--ue-text-sec);
+  line-height: 1.5;
+  padding: 6px 8px;
+  border-radius: 5px;
+  background: var(--ue-inset);
+  border: 1px solid var(--ue-subtle);
+  word-break: break-word;
+}
+.ue-tl-read-burst {
+  background: var(--ue-inset);
+  border: 1px dashed var(--ue-subtle);
+  border-radius: 6px;
+  padding: 6px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ue-tl-read-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 11.5px;
+  color: var(--ue-text-muted);
+}
+.ue-tl-read-head:hover {
+  color: var(--ue-text);
+}
+.ue-tl-thinking {
+  font-size: 11px;
+  color: var(--ue-text-muted);
+  background: var(--ue-inset);
+  border: 1px solid var(--ue-subtle);
+  border-radius: 4px;
+  padding: 5px 8px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+.ue-tr-files-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 7px;
+}
+.ue-tr-file-card {
+  background: var(--ue-card);
+  border: 1px solid var(--ue-subtle);
+  border-radius: 6px;
+  padding: 7px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 100ms ease, background 100ms ease;
+}
+.ue-tr-file-card:hover {
+  border-color: var(--ue-sel-border);
+  background: var(--ue-hover);
+}
+.ue-tr-fsc-left {
+  min-width: 0;
+  flex: 1;
+}
+.ue-tr-fsc-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ue-text);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.ue-tr-fsc-path {
+  font-size: 10.5px;
+  color: var(--ue-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 2px;
+}
+.ue-tr-fsc-right {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+}
+.ue-tr-cmds-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.ue-tr-cmd-card {
+  background: var(--ue-card);
+  border: 1px solid var(--ue-subtle);
+  border-left: 3px solid var(--ue-tl-cmd);
+  border-radius: 6px;
+  padding: 7px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.ue-tr-cmd-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ue-tr-cmd-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ue-text);
 }
 .ue-tool-row {
   display: flex;
@@ -2952,13 +3483,7 @@ textarea {
             <div id="manager-drawer-list" class="ue-trace-list ue-scroll"></div>
           </section>
 
-          <section id="transcript-drawer" class="ue-trace-drawer hidden">
-            <div class="ue-trace-head">
-              <span id="transcript-meta" class="ue-mono">实时执行轨迹</span>
-              <button id="btn-close-trace" class="ue-btn ue-btn-ghost ue-btn-sm" type="button">收起</button>
-            </div>
-            <div id="transcript-list" class="ue-trace-list ue-scroll"></div>
-          </section>
+          <section id="transcript-drawer" class="ue-trace-drawer ue-trace-rich hidden"></section>
 
           <div id="messages-scroll" class="ue-stream ue-scroll"></div>
 
@@ -3316,7 +3841,7 @@ textarea {
   }
 
   const { App, applyDocumentTheme } = sdk;
-  const app = new App({ name: "AI 团队控制台", version: "1.1.0" }, {});
+  const app = new App({ name: "AI 团队控制台", version: "1.2.0" }, {});
 
   const CHANNEL_MANAGER = "__MANAGER__";
   const CHANNEL_ALL = "__ALL__";
@@ -3484,6 +4009,12 @@ textarea {
     onlyWorkingFilter: false,
     showLiveRawTools: false,
     showTranscript: false,
+    traceTab: "timeline",
+    traceStepsExpanded: true,
+    traceShowThinking: false,
+    traceExpandedThinkIds: new Set(),
+    traceExpandedBursts: new Set(),
+    lastTraceSignature: "",
     showManagerPanel: false,
     confirmDeleteMgrId: "",
     startNewManagerNext: false,
@@ -3576,9 +4107,6 @@ textarea {
     managerDrawerActions: document.getElementById("manager-drawer-actions"),
     managerDrawerList: document.getElementById("manager-drawer-list"),
     transcriptDrawer: document.getElementById("transcript-drawer"),
-    transcriptMeta: document.getElementById("transcript-meta"),
-    transcriptList: document.getElementById("transcript-list"),
-    btnCloseTrace: document.getElementById("btn-close-trace"),
     messagesScroll: document.getElementById("messages-scroll"),
     composer: document.getElementById("composer"),
     newSessionBar: document.getElementById("new-session-bar"),
@@ -5306,9 +5834,64 @@ textarea {
     }
   }
 
-  function renderTranscriptDrawer() {
+  function buildTraceTimelineEntries(events) {
+    // Input events are chronological; return newest-first entries with consecutive read/meta bursts collapsed
+    const rev = (events || []).slice().reverse();
+    const out = [];
+    let i = 0;
+    while (i < rev.length) {
+      const ev = rev[i];
+      const cat = ev.category || (ev.kind === "input" ? "input" : ev.kind === "reply" ? "reply" : "other");
+      if (cat === "read" || cat === "meta") {
+        const burst = [];
+        let j = i;
+        while (j < rev.length) {
+          const c2 = rev[j].category || (rev[j].kind === "input" ? "input" : rev[j].kind === "reply" ? "reply" : "other");
+          if (c2 !== "read" && c2 !== "meta") break;
+          burst.push(rev[j]);
+          j += 1;
+        }
+        // Collect unique read/meta items inside the burst
+        const readItems = [];
+        const seen = new Set();
+        for (const bEv of burst) {
+          for (const t of bEv.tools || []) {
+            if (t.category === "meta") continue;
+            const key = `${t.path || ""}|${t.name || ""}|${t.summary || ""}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            readItems.push(t);
+          }
+        }
+        if (readItems.length > 0) {
+          const firstStep = burst[0].stepIndex;
+          const lastStep = burst[burst.length - 1].stepIndex;
+          const fileOnly = readItems.every((x) => Boolean(x.path));
+          const headline = fileOnly
+            ? `查阅了 ${readItems.length} 个文件`
+            : `查阅与检索了 ${readItems.length} 项资料`;
+          out.push({
+            type: "read_burst",
+            id: `burst-${firstStep}-${lastStep}`,
+            headline,
+            stepCount: burst.length,
+            createdAt: burst[0].createdAt,
+            items: readItems,
+          });
+        }
+        i = j;
+        continue;
+      }
+      out.push({ type: "event", event: ev, category: cat });
+      i += 1;
+    }
+    return out;
+  }
+
+  function renderTranscriptDrawer(forceRender = false) {
     if (!state.showTranscript || state.selectedChannel === CHANNEL_ALL) {
       els.transcriptDrawer.classList.add("hidden");
+      state.lastTraceSignature = "";
       return;
     }
 
@@ -5319,6 +5902,7 @@ textarea {
       const mgr = state.managerChat?.manager;
       if (!mgr) {
         els.transcriptDrawer.classList.add("hidden");
+        state.lastTraceSignature = "";
         return;
       }
       label = "最高管理员";
@@ -5328,6 +5912,7 @@ textarea {
       const emp = getSelectedEmployee();
       if (!emp) {
         els.transcriptDrawer.classList.add("hidden");
+        state.lastTraceSignature = "";
         return;
       }
       label = emp.name;
@@ -5336,55 +5921,399 @@ textarea {
     }
 
     els.transcriptDrawer.classList.remove("hidden");
-    if (!tr || !tr.available) {
-      els.transcriptMeta.textContent = `${label} · 暂未找到会话日志文件（会话启动后自动出现）`;
-      els.transcriptList.innerHTML = `<div class="ue-trace-item">未检测到 transcript.jsonl（会话 ID：<span class="ue-mono">${escHtml(cid)}</span>）</div>`;
+    const sig = JSON.stringify({
+      cid,
+      avail: Boolean(tr?.available),
+      total: tr?.totalSteps || 0,
+      lastAt: tr?.lastActivityAt || "",
+      run: Boolean(tr?.isRunningHint),
+      bgLen: (tr?.activeBackgroundTasks || []).length,
+      focus: tr?.currentFocus || "",
+      steps: tr?.steps || [],
+      filesLen: (tr?.touchedFiles || []).length,
+      cmdsLen: (tr?.recentCommands || []).length,
+      evLen: (tr?.events || []).length,
+      lastEvStep: tr?.events?.length ? tr.events[tr.events.length - 1].stepIndex : -1,
+      tab: state.traceTab,
+      stepsExp: state.traceStepsExpanded,
+      showThink: state.traceShowThinking,
+      expThinks: Array.from(state.traceExpandedThinkIds).sort(),
+      expBursts: Array.from(state.traceExpandedBursts).sort(),
+    });
+    if (!forceRender && sig === state.lastTraceSignature) {
       return;
     }
+    const prevBody = els.transcriptDrawer.querySelector(".ue-tr-body");
+    const prevScrollTop = prevBody ? prevBody.scrollTop : 0;
+    state.lastTraceSignature = sig;
 
-    const runningTag = tr.isRunningHint ? " · 活跃执行中" : "";
-    els.transcriptMeta.textContent = `${label} 实时轨迹 · 共 ${tr.totalSteps} 步 · 最近更新 ${formatTime(tr.lastActivityAt)}${runningTag}`;
+    if (!tr || !tr.available) {
+      els.transcriptDrawer.innerHTML = `
+        <div class="ue-trace-head">
+          <span class="ue-mono">${escHtml(label)} · 暂未找到会话日志文件（会话启动后自动出现）</span>
+          <button class="ue-btn ue-btn-ghost ue-btn-sm" data-close-trace="1" type="button">收起</button>
+        </div>
+        <div class="ue-trace-list ue-scroll">
+          <div class="ue-trace-item">未检测到 transcript.jsonl（会话 ID：<span class="ue-mono">${escHtml(cid)}</span>）</div>
+        </div>
+      `;
+      const cBtn = els.transcriptDrawer.querySelector("[data-close-trace]");
+      if (cBtn) {
+        cBtn.onclick = () => {
+          state.showTranscript = false;
+          renderChatHeader();
+          renderTranscriptDrawer();
+        };
+      }
+      return;
+    }
 
     const events = tr.events || [];
-    if (!events.length) {
-      els.transcriptList.innerHTML = `<div class="ue-trace-item">暂无解析到可执行步骤。</div>`;
-      return;
+    const steps = tr.steps || [];
+    const touchedFiles = tr.touchedFiles || [];
+    const recentCommands = tr.recentCommands || [];
+    const timelineEntries = buildTraceTimelineEntries(events);
+
+    const bgTasks = tr.activeBackgroundTasks || [];
+    const latestHeadline =
+      (bgTasks.length ? `后台运行中 · ${bgTasks[bgTasks.length - 1].title || bgTasks[bgTasks.length - 1].command}` : "") ||
+      (tr.currentFocus || "").trim() ||
+      (timelineEntries[0]?.type === "event" ? timelineEntries[0].event.headline : timelineEntries[0]?.headline) ||
+      (tr.isRunningHint ? `${label} 正在执行任务…` : `${label} 当前无活跃执行步骤`);
+
+    const statusBadge = tr.isRunningHint
+      ? `<span class="ue-chip sm info"><span class="ue-dot pulse"></span>活跃执行中</span>`
+      : `<span class="ue-chip sm ok"><span class="ue-dot"></span>已完成 / 待机</span>`;
+
+    // Steps checklist strip (when agent reported update_steps)
+    let stepsHtml = "";
+    if (steps.length > 0) {
+      const doneCnt = steps.filter((s) => s.status === "done").length;
+      const pct = Math.round((doneCnt / steps.length) * 100);
+      const activeStep = steps.find((s) => s.status === "in_progress");
+      const listHtml = state.traceStepsExpanded
+        ? `<div class="ue-tr-steps-list">${steps
+            .map((s, idx) => {
+              const rowCls = s.status === "done" ? "is-done" : s.status === "in_progress" ? "is-active" : "";
+              const icCls =
+                s.status === "done"
+                  ? "done"
+                  : s.status === "in_progress"
+                    ? "active"
+                    : s.status === "failed"
+                      ? "failed"
+                      : "pending";
+              const sym =
+                s.status === "done"
+                  ? "✓"
+                  : s.status === "in_progress"
+                    ? "●"
+                    : s.status === "failed"
+                      ? "!"
+                      : String(idx + 1);
+              return `<div class="ue-tr-step-row ${rowCls}"><span class="ue-tr-step-ic ${icCls}">${sym}</span><span>${escHtml(s.title)}</span></div>`;
+            })
+            .join("")}</div>`
+        : "";
+      stepsHtml = `
+        <div class="ue-tr-steps-box">
+          <div class="ue-tr-steps-head" data-trace-toggle-steps="1">
+            <div class="ue-tr-steps-summary">
+              <span class="ue-chip sm ${doneCnt === steps.length ? "ok" : "info"}">阶段清单 ${doneCnt}/${steps.length}</span>
+              <div class="ue-tr-prog-track"><div class="ue-tr-prog-fill" style="width:${pct}%;"></div></div>
+              <span class="ue-tr-steps-cur">${
+                activeStep
+                  ? `当前进行中：<strong>${escHtml(activeStep.title)}</strong>`
+                  : doneCnt === steps.length
+                    ? `<strong>全部阶段已完成 ✓</strong>`
+                    : `已完成 ${doneCnt} / ${steps.length} 项`
+              }</span>
+            </div>
+            <span style="font-size:11px;color:var(--ue-text-muted);">${state.traceStepsExpanded ? "收起清单 ▴" : "展开清单 ▾"}</span>
+          </div>
+          ${listHtml}
+        </div>
+      `;
     }
 
-    const kindMeta = {
-      input: { icon: ICONS.input, label: "收到输入" },
-      action: { icon: ICONS.tool, label: "执行工具" },
-      reply: { icon: ICONS.chat, label: "生成回复" },
-    };
+    // Body content by active tab
+    let bodyHtml = "";
+    if (state.traceTab === "files") {
+      if (!touchedFiles.length) {
+        bodyHtml = `<div class="ue-trace-item" style="color:var(--ue-text-muted);">本会话尚未修改或新增任何文件（纯只读调研阶段）。</div>`;
+      } else {
+        bodyHtml = `<div class="ue-tr-files-grid">${touchedFiles
+          .map(
+            (f) => `
+            <button class="ue-tr-file-card" type="button" data-trace-file="${escHtml(f.path)}" title="点击预览：${escHtml(f.path)}">
+              <div class="ue-tr-fsc-left">
+                <div class="ue-tr-fsc-name">
+                  <span class="ue-tl-file-op ${f.isNew ? "new" : ""}">${escHtml(f.op || "编辑")}</span>
+                  <span>${escHtml(f.name)}</span>
+                </div>
+                <div class="ue-tr-fsc-path ue-mono">${escHtml(f.shortPath || f.path)}</div>
+              </div>
+              <div class="ue-tr-fsc-right">
+                ${Number(f.count || 0) > 1 ? `<span class="ue-chip sm info">改 ${f.count} 次</span>` : ""}
+                <span class="ue-mono" style="font-size:10.5px;color:var(--ue-text-dim);">${formatTime(f.lastAt)}</span>
+              </div>
+            </button>
+          `
+          )
+          .join("")}</div>`;
+      }
+    } else if (state.traceTab === "commands") {
+      if (!recentCommands.length) {
+        bodyHtml = `<div class="ue-trace-item" style="color:var(--ue-text-muted);">本会话尚未执行终端命令。</div>`;
+      } else {
+        bodyHtml = `<div class="ue-tr-cmds-list">${recentCommands
+          .map((c) => {
+            const stTone =
+              c.status === "异常"
+                ? "err"
+                : c.status === "执行中" || c.status === "后台运行中"
+                  ? "info"
+                  : "ok";
+            return `
+              <div class="ue-tr-cmd-card">
+                <div class="ue-tr-cmd-top">
+                  <span class="ue-tr-cmd-title">${escHtml(c.title)}</span>
+                  <div style="display:flex;align-items:center;gap:6px;">
+                    <span class="ue-chip sm ${stTone}">${escHtml(c.status || "完成")}</span>
+                    <span class="ue-mono" style="font-size:10.5px;color:var(--ue-text-dim);">${formatTime(c.createdAt)} · #${escHtml(c.stepIndex)}</span>
+                  </div>
+                </div>
+                ${
+                  c.command
+                    ? `<div class="ue-tl-cmd-box"><div><span class="ue-tl-cmd-prompt">$</span><span>${escHtml(c.command)}</span></div></div>`
+                    : ""
+                }
+              </div>
+            `;
+          })
+          .join("")}</div>`;
+      }
+    } else if (!timelineEntries.length) {
+      bodyHtml = `<div class="ue-trace-item">暂无解析到可执行步骤。</div>`;
+    } else {
+      const catChipMap = {
+        edit: `<span class="ue-chip sm info">修改文件</span>`,
+        cmd: `<span class="ue-chip sm ok">运行命令</span>`,
+        swarm: `<span class="ue-chip sm pre">蜂群协作</span>`,
+        reply: `<span class="ue-chip sm warn">阶段回复</span>`,
+        input: `<span class="ue-chip sm">收到指令</span>`,
+        other: `<span class="ue-chip sm">工具调用</span>`,
+      };
+      bodyHtml = `<div class="ue-tl-wrap">${timelineEntries
+        .map((entry, idx) => {
+          const isLatest = idx === 0;
+          if (entry.type === "read_burst") {
+            const expanded = state.traceExpandedBursts.has(entry.id);
+            const itemsHtml = expanded
+              ? `<div class="ue-tl-files-row">${entry.items
+                  .map((it) => {
+                    if (it.path) {
+                      return `<button class="ue-tl-file-btn" type="button" data-trace-file="${escHtml(it.path)}" title="点击预览：${escHtml(it.path)}">${it.dir ? `<span class="ue-tl-file-dir">${escHtml(it.dir)}/</span>` : ""}<span>${escHtml(it.summary)}</span></button>`;
+                    }
+                    return `<span class="ue-tool-tag">${ICONS.tool}<span>${escHtml(it.op || it.name)}：${escHtml(it.summary)}</span></span>`;
+                  })
+                  .join("")}</div>`
+              : "";
+            return `
+              <div class="ue-tl-node cat-read">
+                <span class="ue-tl-dot"></span>
+                <div class="ue-tl-read-burst">
+                  <div class="ue-tl-read-head" data-trace-burst="${escHtml(entry.id)}">
+                    <span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                      <span class="ue-chip sm">只读查阅</span>
+                      <strong>${escHtml(entry.headline)}</strong>
+                      <span style="color:var(--ue-text-dim);">（已折叠 ${entry.stepCount} 步 · ${expanded ? "点击收起" : "点击展开明细"}）</span>
+                    </span>
+                    <span class="ue-mono" style="font-size:10.5px;">${formatTime(entry.createdAt)}</span>
+                  </div>
+                  ${itemsHtml}
+                </div>
+              </div>
+            `;
+          }
 
-    els.transcriptList.innerHTML = events
-      .slice()
-      .reverse()
-      .map((ev) => {
-        const km = kindMeta[ev.kind] || { icon: "", label: ev.kind };
-        const toolsHtml = (ev.tools || []).length
-          ? `<div class="ue-tool-row">${ev.tools
+          const ev = entry.event;
+          const cat = entry.category;
+          const evId = `step-${ev.lineIndex ?? ev.stepIndex}`;
+          const tools = ev.tools || [];
+          const showThink = Boolean(ev.thinkingPreview) && (state.traceShowThinking || state.traceExpandedThinkIds.has(evId));
+
+          let detailHtml = "";
+          if (cat === "edit") {
+            const editFiles = tools.filter((t) => t.category === "edit");
+            const otherTools = tools.filter((t) => t.category !== "edit");
+            const filesHtml = editFiles.length
+              ? `<div class="ue-tl-files-row">${editFiles
+                  .map((f) =>
+                    f.path
+                      ? `<button class="ue-tl-file-btn" type="button" data-trace-file="${escHtml(f.path)}" title="点击预览：${escHtml(f.path)}"><span class="ue-tl-file-op ${f.isNew ? "new" : ""}">${escHtml(f.op || "编辑")}</span>${f.dir ? `<span class="ue-tl-file-dir">${escHtml(f.dir)}/</span>` : ""}<span>${escHtml(f.summary)}</span></button>`
+                      : `<span class="ue-tool-tag">${escHtml(f.op || "编辑")} ${escHtml(f.summary)}</span>`
+                  )
+                  .join("")}</div>`
+              : "";
+            const extraHtml = otherTools.length
+              ? `<div class="ue-tool-row">${otherTools
+                  .map((t) => `<span class="ue-tool-tag">${ICONS.tool}<span>${escHtml(t.op || t.name)}: ${escHtml(t.summary)}</span></span>`)
+                  .join("")}</div>`
+              : "";
+            detailHtml = filesHtml + extraHtml;
+          } else if (cat === "cmd") {
+            const cmds = tools.filter((t) => t.category === "cmd");
+            detailHtml = cmds
+              .map(
+                (c) => `
+                  <div class="ue-tl-cmd-box">
+                    <div><span class="ue-tl-cmd-prompt">$</span><span>${escHtml(c.detail || c.summary)}</span></div>
+                  </div>
+                `
+              )
+              .join("");
+          } else if (cat === "swarm") {
+            const lines = tools.map((t) => t.detail || t.summary).filter(Boolean);
+            detailHtml = lines.length
+              ? `<div class="ue-tl-msg-preview">${formatInline(lines.join(" · "))}</div>`
+              : "";
+          } else if (ev.summary) {
+            detailHtml = `<div class="ue-tl-msg-preview">${formatInline(ev.summary)}</div>`;
+          } else if (tools.length) {
+            detailHtml = `<div class="ue-tool-row">${tools
               .map((t) => {
                 const st = formatToolStep(t);
-                return `<span class="ue-tool-tag" title="${escHtml(st.name + (t?.summary ? `: ${t.summary}` : ""))}">${ICONS.tool}<span>${escHtml(st.verb)}: ${escHtml(st.summary)}</span></span>`;
+                return `<span class="ue-tool-tag">${ICONS.tool}<span>${escHtml(st.verb)}: ${escHtml(st.summary)}</span></span>`;
               })
-              .join("")}</div>`
-          : "";
-        const summaryHtml = ev.summary ? `<div>${formatInline(ev.summary)}</div>` : "";
-        const thinkHtml = ev.thinkingPreview && !ev.summary ? `<div class="ue-trace-thinking">思考：${escHtml(ev.thinkingPreview)}</div>` : "";
-        return `
-          <div class="ue-trace-item">
-            <div class="ue-trace-meta">
-              <span class="ue-trace-kind">${km.icon}<span>${escHtml(km.label)}</span> · <span class="ue-mono">Step #${escHtml(ev.stepIndex)}</span></span>
-              <span class="ue-mono">${formatTime(ev.createdAt)}</span>
+              .join("")}</div>`;
+          }
+
+          const thinkHtml = showThink
+            ? `<div class="ue-tl-thinking"><strong>原始思考：</strong>${escHtml(ev.thinkingPreview)}</div>`
+            : "";
+
+          return `
+            <div class="ue-tl-node cat-${escHtml(cat)} ${isLatest ? "is-latest" : ""}">
+              <span class="ue-tl-dot"></span>
+              <div class="ue-tl-card">
+                <div class="ue-tl-head">
+                  <div class="ue-tl-head-left">
+                    ${catChipMap[cat] || catChipMap.other}
+                    <span class="ue-tl-headline">${escHtml(ev.headline || ev.summary || "执行步骤")}</span>
+                  </div>
+                  <div class="ue-tl-head-right">
+                    ${ev.thinkingPreview ? `<button class="ue-tl-think-btn" type="button" data-trace-think="${escHtml(evId)}">${showThink ? "隐藏思考" : "查看思考"}</button>` : ""}
+                    <span class="ue-mono">${formatTime(ev.createdAt)}</span>
+                    <span class="ue-mono" title="底层 transcript 步号">#${escHtml(ev.stepIndex)}</span>
+                  </div>
+                </div>
+                ${detailHtml}
+                ${thinkHtml}
+              </div>
             </div>
-            ${summaryHtml}
-            ${toolsHtml}
-            ${thinkHtml}
+          `;
+        })
+        .join("")}</div>`;
+    }
+
+    els.transcriptDrawer.innerHTML = `
+      <div class="ue-tr-overview ${tr.isRunningHint ? "is-running" : ""}">
+        <div class="ue-tr-ov-top">
+          <div class="ue-tr-focus-block">
+            <div class="ue-tr-focus-label">
+              ${statusBadge}
+              <span>${escHtml(label)}</span>
+              <span>· 更新 <span class="ue-mono">${formatTime(tr.lastActivityAt)}</span></span>
+              <span>· 累计 <span class="ue-mono">${tr.totalSteps}</span> 步</span>
+            </div>
+            <div class="ue-tr-focus-title">${escHtml(latestHeadline)}</div>
           </div>
-        `;
-      })
-      .join("");
+          <div class="ue-tr-ov-right">
+            <span class="ue-tr-stat-pill">已改文件 <strong>${touchedFiles.length}</strong></span>
+            <span class="ue-tr-stat-pill">执行命令 <strong>${recentCommands.length}</strong></span>
+            <button class="ue-btn ue-btn-ghost ue-btn-sm" data-close-trace="1" type="button">收起</button>
+          </div>
+        </div>
+        ${stepsHtml}
+      </div>
+
+      <div class="ue-tr-subbar">
+        <div class="ue-tr-tabs">
+          <button class="ue-tr-tab ${state.traceTab === "timeline" ? "active" : ""}" data-trace-tab="timeline" type="button">
+            <span>语义时间轴</span><span class="ue-tr-tab-cnt ue-mono">${timelineEntries.length}</span>
+          </button>
+          <button class="ue-tr-tab ${state.traceTab === "files" ? "active" : ""}" data-trace-tab="files" type="button">
+            <span>改动文件</span><span class="ue-tr-tab-cnt ue-mono">${touchedFiles.length}</span>
+          </button>
+          <button class="ue-tr-tab ${state.traceTab === "commands" ? "active" : ""}" data-trace-tab="commands" type="button">
+            <span>运行命令</span><span class="ue-tr-tab-cnt ue-mono">${recentCommands.length}</span>
+          </button>
+        </div>
+        <label class="ue-tr-toggle-lbl" title="默认隐藏模型原始思考过程，勾选后全部展开">
+          <input type="checkbox" data-trace-show-think="1" ${state.traceShowThinking ? "checked" : ""} />
+          <span>显示思考过程</span>
+        </label>
+      </div>
+
+      <div class="ue-tr-body ue-scroll">${bodyHtml}</div>
+    `;
+
+    const newBody = els.transcriptDrawer.querySelector(".ue-tr-body");
+    if (newBody && prevScrollTop > 0) newBody.scrollTop = prevScrollTop;
+
+    const closeBtn = els.transcriptDrawer.querySelector("[data-close-trace]");
+    if (closeBtn) {
+      closeBtn.onclick = () => {
+        state.showTranscript = false;
+        renderChatHeader();
+        renderTranscriptDrawer();
+      };
+    }
+    const stepsToggle = els.transcriptDrawer.querySelector("[data-trace-toggle-steps]");
+    if (stepsToggle) {
+      stepsToggle.onclick = () => {
+        state.traceStepsExpanded = !state.traceStepsExpanded;
+        renderTranscriptDrawer(true);
+      };
+    }
+    const showThinkChk = els.transcriptDrawer.querySelector("[data-trace-show-think]");
+    if (showThinkChk) {
+      showThinkChk.onchange = () => {
+        state.traceShowThinking = showThinkChk.checked;
+        renderTranscriptDrawer(true);
+      };
+    }
+    for (const tabBtn of els.transcriptDrawer.querySelectorAll("[data-trace-tab]")) {
+      tabBtn.onclick = () => {
+        state.traceTab = tabBtn.getAttribute("data-trace-tab") || "timeline";
+        renderTranscriptDrawer(true);
+      };
+    }
+    for (const burstBtn of els.transcriptDrawer.querySelectorAll("[data-trace-burst]")) {
+      burstBtn.onclick = () => {
+        const bid = burstBtn.getAttribute("data-trace-burst") || "";
+        if (!bid) return;
+        if (state.traceExpandedBursts.has(bid)) state.traceExpandedBursts.delete(bid);
+        else state.traceExpandedBursts.add(bid);
+        renderTranscriptDrawer(true);
+      };
+    }
+    for (const thinkBtn of els.transcriptDrawer.querySelectorAll("[data-trace-think]")) {
+      thinkBtn.onclick = () => {
+        const eid = thinkBtn.getAttribute("data-trace-think") || "";
+        if (!eid) return;
+        if (state.traceExpandedThinkIds.has(eid)) state.traceExpandedThinkIds.delete(eid);
+        else state.traceExpandedThinkIds.add(eid);
+        renderTranscriptDrawer(true);
+      };
+    }
+    for (const fileBtn of els.transcriptDrawer.querySelectorAll("[data-trace-file]")) {
+      fileBtn.onclick = () => {
+        const fp = fileBtn.getAttribute("data-trace-file") || "";
+        if (fp) handleOpenLocalFile(fp, "default");
+      };
+    }
   }
 
   function bindMessageInteractiveButtons() {
@@ -7102,7 +8031,7 @@ textarea {
     try {
       const chat = await callTool("ui_get_manager_chat", {
         message_limit: 120,
-        transcript_limit: 40,
+        transcript_limit: 60,
       });
       if (chat) {
         state.managerChat = chat;
@@ -7122,7 +8051,7 @@ textarea {
       state.employeeDetail = await callTool("ui_get_employee_detail", {
         employee_ref: state.selectedChannel,
         message_limit: 200,
-        transcript_limit: 40,
+        transcript_limit: 60,
       });
     } catch {
       state.employeeDetail = null;
@@ -7158,7 +8087,7 @@ textarea {
     try {
       const [dash, chat] = await Promise.all([
         callTool("ui_get_dashboard", { include_dismissed: true, message_limit: 160 }),
-        callTool("ui_get_manager_chat", { message_limit: 120, transcript_limit: 40 }),
+        callTool("ui_get_manager_chat", { message_limit: 120, transcript_limit: 60 }),
       ]);
       if (dash) {
         state.dashboard = dash;
@@ -7236,11 +8165,6 @@ textarea {
       els.btnHideDismissed.setAttribute("aria-pressed", String(state.hideDismissed));
       els.btnHideDismissed.title = state.hideDismissed ? "已隐藏离职成员（点击显示全部）" : "隐藏离职成员";
       renderRoster();
-    };
-    els.btnCloseTrace.onclick = () => {
-      state.showTranscript = false;
-      renderChatHeader();
-      renderTranscriptDrawer();
     };
     els.fdClose.onclick = () => {
       state.filePreview = null;

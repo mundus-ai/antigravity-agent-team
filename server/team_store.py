@@ -459,44 +459,219 @@ def _truncate(text: str, max_len: int) -> str:
     return cleaned[: max(0, max_len - 1)].rstrip() + "…"
 
 
-def _summarize_tool_call(tc: Dict[str, Any]) -> Dict[str, str]:
+READ_ONLY_MCP_TOOLS = {
+    "search_graph",
+    "query_graph",
+    "trace_path",
+    "get_code_snippet",
+    "get_file_outline",
+    "get_graph_schema",
+    "compare_graphs",
+    "get_architecture",
+    "search_code",
+    "list_projects",
+    "index_status",
+    "check_index_coverage",
+    "detect_changes",
+    "list_role_templates",
+    "get_team_overview",
+    "list_backlog",
+    "get_backlog_item",
+}
+
+GENERIC_FILENAMES = {
+    "current.json",
+    "code.json",
+    "index.ts",
+    "index.tsx",
+    "index.js",
+    "index.jsx",
+    "index.html",
+    "index.md",
+    "readme.md",
+    "mod.rs",
+    "lib.rs",
+    "main.rs",
+    "main.py",
+    "__init__.py",
+    "package.json",
+    "sidecar.json",
+    "plugin.json",
+    "skill.md",
+}
+
+
+def _short_dir_label(raw_path: str, depth: int = 1) -> str:
+    clean = (raw_path or "").strip().replace("\\", "/")
+    if "/" not in clean:
+        return ""
+    parts = [p for p in clean.split("/") if p]
+    if len(parts) < 2:
+        return ""
+    parents = parts[:-1]
+    base_low = parts[-1].lower()
+    eff_depth = max(depth, 2 if base_low in GENERIC_FILENAMES else 1)
+    chosen = parents[-eff_depth:]
+    return "/".join(chosen)
+
+
+def _summarize_tool_call(tc: Dict[str, Any]) -> Dict[str, Any]:
     name = str(tc.get("name") or "tool")
     args = tc.get("args") or {}
     if not isinstance(args, dict):
-        return {"name": name, "summary": _truncate(str(args), 80)}
+        return {
+            "name": name,
+            "summary": _truncate(str(args), 80),
+            "category": "other",
+            "path": "",
+            "dir": "",
+            "op": "",
+            "isNew": False,
+            "detail": "",
+        }
+
+    if name in ("update_focus", "update_steps", "swarm_wait"):
+        detail = ""
+        if name == "update_focus":
+            detail = _clean_arg_value(args.get("focus") or "")
+        elif name == "update_steps":
+            steps_arg = args.get("steps")
+            if isinstance(steps_arg, list):
+                done_cnt = sum(1 for s in steps_arg if isinstance(s, dict) and s.get("status") == "done")
+                detail = f"阶段清单 {done_cnt}/{len(steps_arg)}"
+        return {
+            "name": name,
+            "summary": _truncate(detail or name, 80),
+            "category": "meta",
+            "path": "",
+            "dir": "",
+            "op": "",
+            "isNew": False,
+            "detail": _truncate(detail, 140),
+        }
 
     if name == "run_command":
         ts = _clean_arg_value(args.get("toolSummary") or "")
-        if ts:
-            return {"name": name, "summary": _truncate(ts, 80)}
         cmd = _clean_arg_value(args.get("CommandLine") or args.get("command") or "")
-        first_line = cmd.splitlines()[0].strip() if cmd else ""
-        return {"name": name, "summary": _truncate(first_line, 72)}
+        first_line = re.sub(r"\s+", " ", cmd.splitlines()[0]).strip() if cmd else ""
+        summary = _truncate(ts or first_line or "运行终端命令", 84)
+        detail = _truncate(first_line or cmd, 180)
+        return {
+            "name": name,
+            "summary": summary,
+            "category": "cmd",
+            "path": "",
+            "dir": "",
+            "op": "命令",
+            "isNew": False,
+            "detail": detail,
+        }
+
+    if name == "manage_task":
+        act = _clean_arg_value(args.get("Action") or "")
+        tid = _clean_arg_value(args.get("TaskId") or "")
+        return {
+            "name": name,
+            "summary": _truncate(f"{act} {tid}".strip() or "管理后台任务", 72),
+            "category": "cmd",
+            "path": "",
+            "dir": "",
+            "op": "任务",
+            "isNew": False,
+            "detail": "",
+        }
+
+    if name in ("edit_file", "write_file", "replace_file_content", "multi_replace_file_content", "write_to_file"):
+        raw_p = _clean_arg_value(args.get("Path") or args.get("path") or args.get("TargetFile") or "")
+        base = Path(raw_p).name if ("/" in raw_p or "\\" in raw_p) else (raw_p or name)
+        dir_lbl = _short_dir_label(raw_p)
+        is_new = name in ("write_file", "write_to_file") and not bool(args.get("Overwrite")) and not bool(args.get("Append"))
+        op_lbl = "新增" if is_new else "编辑"
+        return {
+            "name": name,
+            "summary": _truncate(base, 72),
+            "category": "edit",
+            "path": raw_p,
+            "dir": dir_lbl,
+            "op": op_lbl,
+            "isNew": is_new,
+            "detail": raw_p,
+        }
+
+    if name in ("read_file", "view_file", "view_file_outline", "view_code_item"):
+        raw_p = _clean_arg_value(args.get("Path") or args.get("path") or args.get("AbsolutePath") or args.get("File") or "")
+        base = Path(raw_p).name if ("/" in raw_p or "\\" in raw_p) else (raw_p or name)
+        dir_lbl = _short_dir_label(raw_p)
+        return {
+            "name": name,
+            "summary": _truncate(base, 72),
+            "category": "read",
+            "path": raw_p,
+            "dir": dir_lbl,
+            "op": "查阅",
+            "isNew": False,
+            "detail": raw_p,
+        }
+
+    if name in ("search_web", "find_by_name", "grep_search", "list_dir", "list_resources", "read_resource"):
+        q = _clean_arg_value(
+            args.get("query") or args.get("Query") or args.get("Pattern") or args.get("SearchPath") or args.get("DirectoryPath") or args.get("Uri") or ""
+        )
+        return {
+            "name": name,
+            "summary": _truncate(q or name, 76),
+            "category": "read",
+            "path": "",
+            "dir": "",
+            "op": "检索",
+            "isNew": False,
+            "detail": _truncate(q, 140),
+        }
 
     if name == "call_mcp_tool":
         srv = _clean_arg_value(args.get("ServerName") or "")
         tn = _clean_arg_value(args.get("ToolName") or "")
         label = f"{srv}/{tn}" if (srv and tn) else (tn or srv)
-        return {"name": name, "summary": _truncate(label, 80)}
-
-    if name in ("read_file", "write_file", "edit_file"):
-        raw_p = _clean_arg_value(args.get("Path") or args.get("path") or "")
-        if raw_p:
-            base = Path(raw_p).name if ("/" in raw_p or "\\" in raw_p) else raw_p
-            return {"name": name, "summary": _truncate(base, 72)}
+        cat = "read" if tn in READ_ONLY_MCP_TOOLS else "other"
+        return {
+            "name": name,
+            "summary": _truncate(label, 80),
+            "category": cat,
+            "path": "",
+            "dir": "",
+            "op": "查询" if cat == "read" else "工具",
+            "isNew": False,
+            "detail": label,
+        }
 
     if name == "swarm":
         action = _clean_arg_value(args.get("action") or "")
         target = _clean_arg_value(args.get("name") or args.get("title") or "")
         detail = f"{action} {target}".strip() if action else target
-        if detail:
-            return {"name": name, "summary": _truncate(detail, 72)}
+        return {
+            "name": name,
+            "summary": _truncate(detail or "swarm", 72),
+            "category": "swarm",
+            "path": "",
+            "dir": "",
+            "op": "蜂群",
+            "isNew": False,
+            "detail": _truncate(_clean_arg_value(args.get("brief") or detail), 160),
+        }
 
-    if name == "post_message":
-        txt = _clean_arg_value(args.get("text") or args.get("Message") or "")
+    if name in ("post_message", "send_message", "invoke_subagent", "read_board"):
+        txt = _clean_arg_value(args.get("text") or args.get("Message") or args.get("Prompt") or args.get("Role") or "")
         first_line = re.sub(r"\s+", " ", txt).strip()
-        if first_line:
-            return {"name": name, "summary": _truncate(first_line, 76)}
+        return {
+            "name": name,
+            "summary": _truncate(first_line or name, 76),
+            "category": "read" if name == "read_board" else "swarm",
+            "path": "",
+            "dir": "",
+            "op": "消息" if name != "read_board" else "查阅",
+            "isNew": False,
+            "detail": _truncate(first_line, 200),
+        }
 
     priority_keys = (
         "toolSummary",
@@ -524,7 +699,104 @@ def _summarize_tool_call(tc: Dict[str, Any]) -> Dict[str, str]:
     if not parts and args:
         first_key = next(iter(args.keys()))
         parts.append(f"{first_key}={_truncate(_clean_arg_value(args[first_key]), 68)}")
-    return {"name": name, "summary": ", ".join(parts)}
+    return {
+        "name": name,
+        "summary": ", ".join(parts),
+        "category": "other",
+        "path": "",
+        "dir": "",
+        "op": "工具",
+        "isNew": False,
+        "detail": "",
+    }
+
+
+def _classify_trace_event(tools: List[Dict[str, Any]], content: str) -> Tuple[str, str]:
+    non_meta = [t for t in tools if t.get("category") != "meta"]
+    if not non_meta:
+        if content:
+            return "reply", "生成阶段回复"
+        if any(t.get("name") == "update_steps" for t in tools):
+            return "meta", "更新任务阶段清单"
+        focus_t = next((t for t in tools if t.get("name") == "update_focus" and t.get("detail")), None)
+        if focus_t:
+            return "meta", f"切换当前目标 · {_truncate(str(focus_t['detail']), 44)}"
+        return "meta", "同步执行状态"
+
+    edit_tools = [t for t in non_meta if t.get("category") == "edit"]
+    cmd_tools = [t for t in non_meta if t.get("category") == "cmd"]
+    swarm_tools = [t for t in non_meta if t.get("category") == "swarm"]
+    read_tools = [t for t in non_meta if t.get("category") == "read"]
+
+    if edit_tools:
+        uniq_files = []
+        seen_f: Set[str] = set()
+        for t in edit_tools:
+            key = str(t.get("path") or t.get("summary") or "")
+            if key and key not in seen_f:
+                seen_f.add(key)
+                uniq_files.append(t)
+        all_new = all(bool(t.get("isNew")) for t in uniq_files)
+        verb = "新增了" if all_new else "修改了"
+        if len(uniq_files) == 1:
+            return "edit", f"{verb} {uniq_files[0].get('summary') or '1 个文件'}"
+        return "edit", f"{verb} {len(uniq_files)} 个文件"
+
+    if cmd_tools:
+        if len(cmd_tools) == 1:
+            return "cmd", f"运行命令 · {_truncate(str(cmd_tools[0].get('summary') or '终端命令'), 52)}"
+        return "cmd", f"并行运行了 {len(cmd_tools)} 条命令"
+
+    if swarm_tools:
+        first_s = swarm_tools[0]
+        sname = str(first_s.get("name") or "")
+        if sname == "post_message":
+            return "swarm", "在蜂群消息板同步进展"
+        if sname == "swarm":
+            return "swarm", f"蜂群调度 · {_truncate(str(first_s.get('summary') or ''), 44)}"
+        if sname == "send_message":
+            return "swarm", "发送协作消息"
+        if sname == "invoke_subagent":
+            return "swarm", f"调用子智能体 · {_truncate(str(first_s.get('summary') or ''), 40)}"
+        return "swarm", "蜂群协作"
+
+    if read_tools and len(read_tools) == len(non_meta):
+        file_reads = [t for t in read_tools if t.get("path")]
+        if file_reads and len(file_reads) == len(read_tools):
+            if len(file_reads) == 1:
+                return "read", f"查阅 {file_reads[0].get('summary') or '文件'}"
+            return "read", f"查阅了 {len(file_reads)} 个文件"
+        return "read", f"查阅与检索了 {len(read_tools)} 项资料"
+
+    if content:
+        return "reply", "生成阶段回复"
+    return "other", f"执行了 {len(non_meta)} 项工具调用"
+
+
+def _disambiguate_file_dirs(items: List[Dict[str, Any]]) -> None:
+    """Expand parent folder depth for distinct paths that share the same dir/name display."""
+    by_label: Dict[str, List[Dict[str, Any]]] = {}
+    for it in items:
+        p = str(it.get("path") or "")
+        if not p:
+            continue
+        lbl = f"{it.get('dir') or ''}/{it.get('name') or it.get('summary') or ''}"
+        by_label.setdefault(lbl, []).append(it)
+    for group in by_label.values():
+        distinct_paths = {str(x.get("path") or "") for x in group}
+        if len(distinct_paths) <= 1:
+            continue
+        for depth in (2, 3, 4):
+            new_labels: Set[str] = set()
+            for x in group:
+                d = _short_dir_label(str(x.get("path") or ""), depth=depth)
+                x["dir"] = d
+                if "shortPath" in x:
+                    nm = str(x.get("name") or "")
+                    x["shortPath"] = f"{d}/{nm}" if d else nm
+                new_labels.add(f"{d}/{x.get('name') or x.get('summary') or ''}")
+            if len(new_labels) == len(distinct_paths):
+                break
 
 
 def discover_transcript_path(conversation_id: str, saved_path: Optional[str] = None) -> Optional[Path]:
@@ -658,17 +930,40 @@ def _detect_pending_tool_batch(
     }
 
 
-def parse_transcript_activity(transcript_path: Optional[Path], limit: int = 40) -> Dict[str, Any]:
+BG_TASK_START_RE = re.compile(r"background task with task id:\s*([A-Za-z0-9_./:-]+)", re.IGNORECASE)
+BG_TASK_DESC_RE = re.compile(r"Task Description:\s*(.+)", re.IGNORECASE)
+BG_TASK_DONE_SENDER_RE = re.compile(r"\bsender=([A-Za-z0-9_./:-]+)", re.IGNORECASE)
+BG_TASK_DONE_ID_RE = re.compile(
+    r'Task id\s+["\']?([A-Za-z0-9_./:-]+)["\']?\s+(?:finished|completed|exited|cancelled|failed|terminated)',
+    re.IGNORECASE,
+)
+BG_TASK_EXIT_NONZERO_RE = re.compile(r"Command exited with code\s+([1-9]\d*)\b", re.IGNORECASE)
+BG_TASK_STALE_SECONDS = 3600.0
+
+
+def parse_transcript_activity(
+    transcript_path: Optional[Path],
+    limit: int = 60,
+    *,
+    bg_task_ttl_seconds: float = BG_TASK_STALE_SECONDS,
+) -> Dict[str, Any]:
+    empty_res: Dict[str, Any] = {
+        "available": False,
+        "path": str(transcript_path) if transcript_path else None,
+        "totalSteps": 0,
+        "lastActivityAt": None,
+        "isRunningHint": False,
+        "parkedInSwarmWait": False,
+        "pendingToolBatch": None,
+        "activeBackgroundTasks": [],
+        "currentFocus": "",
+        "steps": [],
+        "touchedFiles": [],
+        "recentCommands": [],
+        "events": [],
+    }
     if transcript_path is None or not transcript_path.is_file():
-        return {
-            "available": False,
-            "path": str(transcript_path) if transcript_path else None,
-            "totalSteps": 0,
-            "lastActivityAt": None,
-            "isRunningHint": False,
-            "pendingToolBatch": None,
-            "events": [],
-        }
+        return empty_res
 
     events: List[Dict[str, Any]] = []
     total_steps = 0
@@ -679,6 +974,12 @@ def parse_transcript_activity(transcript_path: Optional[Path], limit: int = 40) 
     last_planner_has_content = False
     results_after_last_planner = 0
     last_wait_anchor_ts: Optional[str] = None
+    current_focus = ""
+    latest_steps: List[Dict[str, str]] = []
+    touched_map: Dict[str, Dict[str, Any]] = {}
+    commands_list: List[Dict[str, Any]] = []
+    active_bg_tasks: Dict[str, Dict[str, Any]] = {}
+    cmd_by_task_id: Dict[str, Dict[str, Any]] = {}
 
     try:
         stat = transcript_path.stat()
@@ -703,6 +1004,7 @@ def parse_transcript_activity(transcript_path: Optional[Path], limit: int = 40) 
                 step_type = str(obj.get("type") or "")
                 created_at = str(obj.get("created_at") or "")
                 status = str(obj.get("status") or "")
+                step_index = obj.get("step_index", line_idx)
                 if created_at:
                     last_activity_at = created_at
                 last_status = status
@@ -714,20 +1016,109 @@ def parse_transcript_activity(transcript_path: Optional[Path], limit: int = 40) 
                     results_after_last_planner = 0
                     last_wait_anchor_ts = created_at or last_wait_anchor_ts
                     content = _clean_arg_value(obj.get("content") or "")
+                    boss_clean = extract_boss_message_text(content) or content
                     events.append(
                         {
                             "lineIndex": line_idx,
-                            "stepIndex": obj.get("step_index", line_idx),
+                            "stepIndex": step_index,
                             "kind": "input",
+                            "category": "input",
+                            "headline": "收到新指令",
                             "createdAt": created_at,
                             "status": status,
-                            "summary": _truncate(content, 280),
+                            "summary": _truncate(boss_clean, 280),
                             "tools": [],
                         }
                     )
+                elif step_type == "SYSTEM_MESSAGE":
+                    sys_content = str(obj.get("content") or "")
+                    if sys_content and active_bg_tasks:
+                        finished_ids: Set[str] = set()
+                        for m_id in BG_TASK_DONE_ID_RE.finditer(sys_content):
+                            finished_ids.add(m_id.group(1).strip())
+                        if re.search(r"\b(?:finished|completed|exited|cancelled|failed|terminated)\b", sys_content, re.IGNORECASE):
+                            for m_sd in BG_TASK_DONE_SENDER_RE.finditer(sys_content):
+                                finished_ids.add(m_sd.group(1).strip())
+                        has_err = bool(BG_TASK_EXIT_NONZERO_RE.search(sys_content)) or ("failed" in sys_content.lower())
+                        for fid in finished_ids:
+                            matched_keys = [k for k in list(active_bg_tasks.keys()) if k == fid or k.endswith("/" + fid) or fid.endswith("/" + k)]
+                            for mk in matched_keys:
+                                active_bg_tasks.pop(mk, None)
+                                if mk in cmd_by_task_id:
+                                    cmd_by_task_id[mk]["status"] = "异常" if has_err else "完成"
                 elif step_type == "PLANNER_RESPONSE":
                     tools_raw = [tc for tc in (obj.get("tool_calls") or []) if isinstance(tc, dict)]
                     tools = [_summarize_tool_call(tc) for tc in tools_raw]
+
+                    # Extract high-level focus, steps checklist, touched files, and commands
+                    for tc, t_sum in zip(tools_raw, tools):
+                        tname = str(tc.get("name") or "")
+                        targs = tc.get("args") if isinstance(tc.get("args"), dict) else {}
+                        if tname == "update_focus":
+                            f_val = _clean_arg_value(targs.get("focus") or "")
+                            if f_val:
+                                current_focus = _truncate(f_val, 120)
+                        elif tname == "update_steps":
+                            raw_steps = targs.get("steps")
+                            if isinstance(raw_steps, list):
+                                parsed_steps: List[Dict[str, str]] = []
+                                for s in raw_steps[:16]:
+                                    if isinstance(s, dict) and str(s.get("title") or "").strip():
+                                        st_val = str(s.get("status") or "pending").strip().lower()
+                                        if st_val not in ("pending", "in_progress", "done", "skipped", "failed"):
+                                            st_val = "pending"
+                                        parsed_steps.append(
+                                            {
+                                                "title": _truncate(str(s.get("title")).strip(), 80),
+                                                "status": st_val,
+                                            }
+                                        )
+                                if parsed_steps:
+                                    latest_steps = parsed_steps
+                        elif tname == "manage_task" and str(targs.get("Action") or "").strip().lower() == "kill":
+                            kill_tid = _clean_arg_value(targs.get("TaskId") or "")
+                            if kill_tid:
+                                for mk in [k for k in list(active_bg_tasks.keys()) if k == kill_tid or k.endswith("/" + kill_tid)]:
+                                    active_bg_tasks.pop(mk, None)
+                                    if mk in cmd_by_task_id:
+                                        cmd_by_task_id[mk]["status"] = "已终止"
+                        elif t_sum.get("category") == "edit" and t_sum.get("path"):
+                            fp = str(t_sum["path"])
+                            key = fp.replace("\\", "/")
+                            fname = str(t_sum.get("summary") or Path(fp).name)
+                            fdir = str(t_sum.get("dir") or "")
+                            short_p = f"{fdir}/{fname}" if fdir else fname
+                            if key in touched_map:
+                                entry = touched_map[key]
+                                entry["count"] += 1
+                                entry["lastAt"] = created_at or entry["lastAt"]
+                                entry["lastStep"] = step_index
+                                if not t_sum.get("isNew"):
+                                    entry["op"] = "编辑"
+                                    entry["isNew"] = False
+                            else:
+                                touched_map[key] = {
+                                    "path": fp,
+                                    "name": fname,
+                                    "dir": fdir,
+                                    "shortPath": short_p,
+                                    "op": str(t_sum.get("op") or "编辑"),
+                                    "isNew": bool(t_sum.get("isNew")),
+                                    "count": 1,
+                                    "lastAt": created_at or mtime_iso or "",
+                                    "lastStep": step_index,
+                                }
+                        elif tname == "run_command":
+                            commands_list.append(
+                                {
+                                    "title": str(t_sum.get("summary") or "运行终端命令"),
+                                    "command": str(t_sum.get("detail") or t_sum.get("summary") or ""),
+                                    "createdAt": created_at or mtime_iso or "",
+                                    "stepIndex": step_index,
+                                    "status": "完成",
+                                }
+                            )
+
                     content = str(obj.get("content") or "").strip()
                     truncated = obj.get("truncated_fields") or []
                     if content and isinstance(truncated, list) and "content" in truncated:
@@ -742,49 +1133,113 @@ def parse_transcript_activity(transcript_path: Optional[Path], limit: int = 40) 
                     last_wait_anchor_ts = created_at or last_wait_anchor_ts
 
                     if content or tools or thinking:
+                        ev_cat, ev_headline = _classify_trace_event(tools, content)
+                        visible_tools = [t for t in tools if t.get("category") != "meta"] if any(
+                            t.get("category") != "meta" for t in tools
+                        ) else tools
                         events.append(
                             {
                                 "lineIndex": line_idx,
-                                "stepIndex": obj.get("step_index", line_idx),
+                                "stepIndex": step_index,
                                 "kind": "reply" if content else "action",
+                                "category": ev_cat,
+                                "headline": ev_headline,
                                 "createdAt": created_at,
                                 "status": status,
                                 "model": str(obj.get("model") or ""),
                                 "summary": _truncate(content, 600) if content else "",
-                                "thinkingPreview": _truncate(thinking, 180) if thinking else "",
-                                "tools": tools,
+                                "thinkingPreview": _truncate(thinking, 360) if thinking else "",
+                                "tools": visible_tools,
                             }
                         )
                 elif step_type == "GENERIC":
+                    gen_content = str(obj.get("content") or "")
                     if last_planner_tools:
                         results_after_last_planner += 1
                         if created_at:
                             last_wait_anchor_ts = created_at
+                        if status == "ERROR" and commands_list:
+                            if any(str(tc.get("name") or "") == "run_command" for tc in last_planner_tools):
+                                commands_list[-1]["status"] = "异常"
+                    m_bg = BG_TASK_START_RE.search(gen_content)
+                    if m_bg:
+                        tid = m_bg.group(1).strip()
+                        # Ignore daemon processes & timer schedules; only track real background commands / workflows
+                        eligible_tools = [
+                            tc
+                            for tc in last_planner_tools
+                            if str(tc.get("name") or "") in ("run_command", "run_workflow")
+                            and not (isinstance(tc.get("args"), dict) and bool(tc["args"].get("IsDaemon")))
+                        ]
+                        if eligible_tools or not last_planner_tools:
+                            m_desc = BG_TASK_DESC_RE.search(gen_content)
+                            raw_desc = m_desc.group(1).strip() if m_desc else ""
+                            cmd_entry = commands_list[-1] if (commands_list and any(str(tc.get("name") or "") == "run_command" for tc in eligible_tools)) else None
+                            bg_title = (
+                                str(cmd_entry["title"])
+                                if cmd_entry
+                                else _truncate(raw_desc or "后台命令任务", 72)
+                            )
+                            bg_cmd = str(cmd_entry["command"]) if cmd_entry else _truncate(raw_desc, 160)
+                            active_bg_tasks[tid] = {
+                                "taskId": tid,
+                                "title": bg_title,
+                                "command": bg_cmd,
+                                "startedAt": created_at or mtime_iso or "",
+                                "stepIndex": step_index,
+                            }
+                            if cmd_entry is not None:
+                                cmd_by_task_id[tid] = cmd_entry
     except OSError:
-        return {
-            "available": False,
-            "path": str(transcript_path),
-            "totalSteps": 0,
-            "lastActivityAt": None,
-            "isRunningHint": False,
-            "pendingToolBatch": None,
-            "events": [],
-        }
+        return empty_res
+
+    # Disambiguate duplicate basenames across touched files AND event tool lists
+    touched_files = sorted(
+        touched_map.values(),
+        key=lambda x: (str(x.get("lastAt") or ""), int(x.get("lastStep") or 0)),
+        reverse=True,
+    )
+    _disambiguate_file_dirs(touched_files)
+    disambig_dir_by_path = {str(x["path"]).replace("\\", "/"): str(x["dir"]) for x in touched_files}
 
     tail = events[-max(1, limit) :] if limit > 0 else events
+    for ev in tail:
+        for t in ev.get("tools") or []:
+            tp = str(t.get("path") or "").replace("\\", "/")
+            if tp and tp in disambig_dir_by_path:
+                t["dir"] = disambig_dir_by_path[tp]
+        _disambiguate_file_dirs([t for t in (ev.get("tools") or []) if t.get("path")])
+
     last_tool_names = [str(tc.get("name") or "") for tc in last_planner_tools]
     parked_in_swarm_wait = (
         "swarm_wait" in last_tool_names
         and results_after_last_planner >= len(last_tool_names)
         and last_status == "DONE"
     )
+
+    # Filter stale background tasks (guard against crashed sessions without completion notification)
+    now_dt = datetime.now(timezone.utc)
+    live_bg_tasks: List[Dict[str, Any]] = []
+    if not parked_in_swarm_wait and last_status not in ("ERROR", "CANCELLED"):
+        for tid, info in active_bg_tasks.items():
+            started_dt = _parse_iso(str(info.get("startedAt") or ""))
+            if started_dt is not None and bg_task_ttl_seconds > 0:
+                age = (now_dt - started_dt).total_seconds()
+                if age > bg_task_ttl_seconds:
+                    continue
+            live_bg_tasks.append(info)
+            if tid in cmd_by_task_id:
+                cmd_by_task_id[tid]["status"] = "后台运行中"
+
     finished_with_reply = (
         last_step_type == "PLANNER_RESPONSE"
         and last_planner_has_content
         and not last_planner_tools
         and last_status == "DONE"
     )
-    if parked_in_swarm_wait or finished_with_reply or last_status in ("ERROR", "CANCELLED"):
+    if live_bg_tasks:
+        is_running_hint = True
+    elif parked_in_swarm_wait or finished_with_reply or last_status in ("ERROR", "CANCELLED"):
         is_running_hint = False
     else:
         is_running_hint = (
@@ -800,13 +1255,23 @@ def parse_transcript_activity(transcript_path: Optional[Path], limit: int = 40) 
         results_after_last_planner=results_after_last_planner,
         last_wait_anchor_ts=last_wait_anchor_ts or mtime_iso,
     )
+    if pending_batch and commands_list and "run_command" in (pending_batch.get("rawNames") or []):
+        commands_list[-1]["status"] = "执行中"
+
+    recent_commands = list(reversed(commands_list[-30:]))
     return {
         "available": True,
         "path": str(transcript_path),
         "totalSteps": total_steps,
         "lastActivityAt": last_activity_at or mtime_iso,
         "isRunningHint": is_running_hint,
+        "parkedInSwarmWait": parked_in_swarm_wait,
         "pendingToolBatch": pending_batch,
+        "activeBackgroundTasks": live_bg_tasks,
+        "currentFocus": current_focus,
+        "steps": latest_steps,
+        "touchedFiles": touched_files[:60],
+        "recentCommands": recent_commands,
         "events": tail,
     }
 
@@ -1154,18 +1619,26 @@ def _is_swarm_helper(name: str, role: str) -> bool:
 def _extract_worker_current_activity(act: Optional[Dict[str, Any]]) -> str:
     if not isinstance(act, dict) or not act.get("available"):
         return ""
+    bg_tasks = act.get("activeBackgroundTasks") or []
+    if bg_tasks:
+        latest_bg = bg_tasks[-1]
+        label = str(latest_bg.get("title") or latest_bg.get("command") or "终端任务").strip()
+        return _truncate(f"后台运行 · {label}", 72)
+    focus = str(act.get("currentFocus") or "").strip()
+    if focus:
+        return _truncate(focus, 72)
     events = act.get("events") or []
     verb_map = {
-        "run_command": "Ran",
-        "read_file": "Read",
-        "write_file": "Wrote",
-        "edit_file": "Edited",
-        "post_message": "Posted",
-        "swarm": "Swarm",
-        "call_mcp_tool": "MCP",
-        "search_web": "Searched",
-        "invoke_subagent": "Subagent",
-        "send_message": "Messaged",
+        "run_command": "运行",
+        "read_file": "查阅",
+        "write_file": "新增",
+        "edit_file": "编辑",
+        "post_message": "汇报",
+        "swarm": "蜂群",
+        "call_mcp_tool": "工具",
+        "search_web": "搜索",
+        "invoke_subagent": "子智能体",
+        "send_message": "发消息",
     }
     fallback_thinking = ""
     for ev in reversed(events):
@@ -1305,9 +1778,16 @@ def parse_swarm_state(
             act = parse_transcript_activity(tpath, limit=6)
 
         pending_perm: Optional[Dict[str, Any]] = None
+        has_active_bg = bool(
+            act is not None
+            and not act.get("parkedInSwarmWait")
+            and (act.get("activeBackgroundTasks") or [])
+        )
         if killed:
             status = "dismissed"
         elif wake_mode == "working":
+            status = "working"
+        elif has_active_bg:
             status = "working"
         elif wake_mode in ("mentions", "all", "any", "waiting", "idle", "stopped", "paused"):
             status = "idle"

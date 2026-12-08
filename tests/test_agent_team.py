@@ -30,6 +30,7 @@ from team_store import (  # noqa: E402
     build_manager_bootstrap_prompt,
     extract_boss_message_text,
     get_model_label,
+    parse_transcript_activity,
 )
 
 
@@ -696,7 +697,7 @@ class AgentTeamTests(unittest.TestCase):
 
         # 1. initialize
         self.assertEqual(responses[0]["result"]["serverInfo"]["name"], "agent-team")
-        self.assertEqual(responses[0]["result"]["serverInfo"]["version"], "1.1.0")
+        self.assertEqual(responses[0]["result"]["serverInfo"]["version"], "1.2.0")
         # 2. tools/list
         tool_names = {t["name"] for t in responses[1]["result"]["tools"]}
         self.assertIn("open_team_board", tool_names)
@@ -748,6 +749,245 @@ class AgentTeamTests(unittest.TestCase):
         old_raw = f"prefix {LEGACY_BOSS_MSG_START}\nhello old\n{LEGACY_BOSS_MSG_END}"
         self.assertEqual(extract_boss_message_text(new_raw, require_marker=True), "hello new")
         self.assertEqual(extract_boss_message_text(old_raw, require_marker=True), "hello old")
+
+    def test_semantic_transcript_activity_focus_steps_files_and_commands(self) -> None:
+        tp = self.root / "worker_transcript.jsonl"
+        rows = [
+            {
+                "type": "PLANNER_RESPONSE",
+                "step_index": 10,
+                "status": "DONE",
+                "created_at": "2026-12-08T04:00:01Z",
+                "tool_calls": [
+                    {"name": "update_focus", "args": {"focus": "审核官方文档与双语侧栏"}},
+                    {
+                        "name": "update_steps",
+                        "args": {
+                            "steps": [
+                                {"title": "检查断链", "status": "done"},
+                                {"title": "同步中英文侧栏", "status": "in_progress"},
+                                {"title": "执行全量构建", "status": "pending"},
+                            ]
+                        },
+                    },
+                ],
+            },
+            {
+                "type": "PLANNER_RESPONSE",
+                "step_index": 12,
+                "status": "DONE",
+                "created_at": "2026-12-08T04:00:10Z",
+                "tool_calls": [
+                    {"name": "read_file", "args": {"Path": "/ws/docs/sidebars/manual.ts"}},
+                    {"name": "read_file", "args": {"Path": "/ws/docs/sidebars/api.ts"}},
+                ],
+            },
+            {
+                "type": "PLANNER_RESPONSE",
+                "step_index": 14,
+                "status": "DONE",
+                "created_at": "2026-12-08T04:00:25Z",
+                "thinking": "Aligning duplicate current.json files across locales.",
+                "tool_calls": [
+                    {"name": "edit_file", "args": {"Path": "/ws/docs/i18n/en/manual/current.json"}},
+                    {"name": "edit_file", "args": {"Path": "/ws/docs/i18n/en/api/current.json"}},
+                    {"name": "write_file", "args": {"Path": "/ws/docs/content/manual/intro.md"}},
+                ],
+            },
+            {
+                "type": "PLANNER_RESPONSE",
+                "step_index": 16,
+                "status": "DONE",
+                "created_at": "2026-12-08T04:00:40Z",
+                "tool_calls": [
+                    {"name": "edit_file", "args": {"Path": "/ws/docs/i18n/en/manual/current.json"}},
+                ],
+            },
+            {
+                "type": "PLANNER_RESPONSE",
+                "step_index": 18,
+                "status": "DONE",
+                "created_at": "2026-12-08T04:00:55Z",
+                "tool_calls": [
+                    {
+                        "name": "run_command",
+                        "args": {"toolSummary": "Validate docs build", "CommandLine": "npm run docs:validate"},
+                    }
+                ],
+            },
+            {"type": "GENERIC", "step_index": 19, "status": "DONE", "created_at": "2026-12-08T04:00:58Z"},
+            {
+                "type": "PLANNER_RESPONSE",
+                "step_index": 20,
+                "status": "DONE",
+                "created_at": "2026-12-08T04:01:05Z",
+                "tool_calls": [
+                    {"name": "post_message", "args": {"text": "@coordinator 校验全部通过"}},
+                ],
+            },
+        ]
+        tp.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n", encoding="utf-8")
+
+        act = parse_transcript_activity(tp, limit=30)
+        self.assertTrue(act["available"])
+        self.assertEqual(act["currentFocus"], "审核官方文档与双语侧栏")
+        self.assertEqual(len(act["steps"]), 3)
+        self.assertEqual(act["steps"][1]["status"], "in_progress")
+
+        # Touched files deduplicated & duplicate current.json disambiguated by parent dir
+        touched = {f["path"]: f for f in act["touchedFiles"]}
+        self.assertEqual(len(touched), 3)
+        self.assertEqual(touched["/ws/docs/i18n/en/manual/current.json"]["count"], 2)
+        self.assertNotEqual(
+            touched["/ws/docs/i18n/en/manual/current.json"]["shortPath"],
+            touched["/ws/docs/i18n/en/api/current.json"]["shortPath"],
+        )
+        self.assertIn("en/manual", touched["/ws/docs/i18n/en/manual/current.json"]["dir"])
+        self.assertIn("en/api", touched["/ws/docs/i18n/en/api/current.json"]["dir"])
+        self.assertTrue(touched["/ws/docs/content/manual/intro.md"]["isNew"])
+
+        # Recent commands extracted cleanly
+        self.assertEqual(len(act["recentCommands"]), 1)
+        self.assertEqual(act["recentCommands"][0]["title"], "Validate docs build")
+        self.assertEqual(act["recentCommands"][0]["command"], "npm run docs:validate")
+        self.assertEqual(act["recentCommands"][0]["status"], "完成")
+
+        # Chinese semantic headlines & categories
+        by_step = {e["stepIndex"]: e for e in act["events"]}
+        self.assertEqual(by_step[12]["category"], "read")
+        self.assertEqual(by_step[12]["headline"], "查阅了 2 个文件")
+        self.assertEqual(by_step[14]["category"], "edit")
+        self.assertEqual(by_step[14]["headline"], "修改了 3 个文件")
+        self.assertEqual(by_step[18]["category"], "cmd")
+        self.assertIn("运行命令", by_step[18]["headline"])
+        self.assertEqual(by_step[20]["category"], "swarm")
+        self.assertEqual(by_step[20]["headline"], "在蜂群消息板同步进展")
+
+    def test_background_task_keeps_worker_working_until_finished(self) -> None:
+        from datetime import datetime, timezone
+
+        now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        mgr_cid = "bg-mgr-001"
+        wk_cid = "bg-wk-zhou"
+        mgr_sys = self.brain_dir / mgr_cid / ".system_generated"
+        wk_logs = self.brain_dir / wk_cid / ".system_generated" / "logs"
+        (mgr_sys / "logs").mkdir(parents=True)
+        (mgr_sys / "swarm").mkdir(parents=True)
+        wk_logs.mkdir(parents=True)
+
+        (mgr_sys / "logs" / "transcript.jsonl").write_text(
+            json.dumps(
+                {
+                    "type": "USER_INPUT",
+                    "status": "DONE",
+                    "created_at": now_iso,
+                    "content": f"/swarm\n/team-manager\n{BOOTSTRAP_START}\n团队标题：后台任务验证\n[/AGENT_TEAM_CONSOLE_BOOTSTRAP]\n{BOSS_MSG_START}\n跑回归测试\n{BOSS_MSG_END}",
+                },
+                ensure_ascii=False,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        # Worker ended its LLM turn while waiting on background dotnet test, so members.json has wake_mode='mentions'
+        (mgr_sys / "swarm" / "members.json").write_text(
+            json.dumps(
+                {
+                    "title": "后台任务验证",
+                    "members": {
+                        "coordinator": {"role": "coordinator", "wake_mode": "mentions"},
+                        "build-zhou": {
+                            "role": "worker",
+                            "conversation_id": wk_cid,
+                            "wake_mode": "mentions",
+                            "workspace_mode": "inherit",
+                            "killed": False,
+                        },
+                    },
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        (mgr_sys / "swarm" / "board.jsonl").write_text(
+            json.dumps({"seq": 1, "agent": "coordinator", "text": "@build-zhou 花名：周衍 请跑集成测试", "time": now_iso}, ensure_ascii=False)
+            + "\n",
+            encoding="utf-8",
+        )
+
+        wk_tp = wk_logs / "transcript.jsonl"
+        step_lines = [
+            {
+                "type": "PLANNER_RESPONSE",
+                "step_index": 100,
+                "status": "DONE",
+                "created_at": now_iso,
+                "tool_calls": [
+                    {
+                        "name": "run_command",
+                        "args": {
+                            "toolSummary": "Run CLI integration tests",
+                            "CommandLine": "dotnet test --filter UniversalCliIntegrationTests",
+                        },
+                    }
+                ],
+            },
+            {
+                "type": "GENERIC",
+                "step_index": 101,
+                "status": "RUNNING",
+                "created_at": now_iso,
+                "content": f"Tool is running as a background task with task id: {wk_cid}/task-101\nTask Description: dotnet test --filter UniversalCliIntegrationTests",
+            },
+            {
+                "type": "PLANNER_RESPONSE",
+                "step_index": 102,
+                "status": "DONE",
+                "created_at": now_iso,
+                "content": "等待全部 21 项集成测试完成。",
+            },
+        ]
+        wk_tp.write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in step_lines) + "\n", encoding="utf-8")
+
+        self.store.reconcile_brain_manager_sessions(force=True)
+        dash1 = self.store.get_dashboard()
+        emp1 = next(e for e in dash1["employees"] if e["id"] == "SWARM:build-zhou")
+        self.assertEqual(emp1["status"], "working")
+        self.assertIn("后台运行", emp1["currentActivity"])
+        self.assertIn("Run CLI integration tests", emp1["currentActivity"])
+        act1 = parse_transcript_activity(wk_tp)
+        self.assertEqual(len(act1["activeBackgroundTasks"]), 1)
+        self.assertEqual(act1["recentCommands"][0]["status"], "后台运行中")
+        self.assertTrue(act1["isRunningHint"])
+
+        # Now background task finishes via SYSTEM_MESSAGE and worker parks via swarm_wait -> status returns to idle
+        step_lines.extend(
+            [
+                {
+                    "type": "SYSTEM_MESSAGE",
+                    "step_index": 103,
+                    "status": "DONE",
+                    "created_at": now_iso,
+                    "content": f'[Message] sender={wk_cid}/task-101 content=Task id "{wk_cid}/task-101" finished with result:\nCommand exited with code 0.',
+                },
+                {
+                    "type": "PLANNER_RESPONSE",
+                    "step_index": 104,
+                    "status": "DONE",
+                    "created_at": now_iso,
+                    "tool_calls": [{"name": "swarm_wait", "args": {}}],
+                },
+                {"type": "GENERIC", "step_index": 105, "status": "DONE", "created_at": now_iso, "content": "Waiting"},
+            ]
+        )
+        wk_tp.write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in step_lines) + "\n", encoding="utf-8")
+
+        dash2 = self.store.get_dashboard()
+        emp2 = next(e for e in dash2["employees"] if e["id"] == "SWARM:build-zhou")
+        self.assertEqual(emp2["status"], "idle")
+        act2 = parse_transcript_activity(wk_tp)
+        self.assertEqual(len(act2["activeBackgroundTasks"]), 0)
+        self.assertEqual(act2["recentCommands"][0]["status"], "完成")
+        self.assertFalse(act2["isRunningHint"])
 
 
 if __name__ == "__main__":

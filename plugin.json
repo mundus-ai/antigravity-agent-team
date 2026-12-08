@@ -2,7 +2,7 @@
   "name": "agent-team",
   "displayName": "AI 团队",
   "description": "通用多智能体研发团队管理插件：基于 Antigravity 原生蜂群（Swarm）提供最高管理员直聊、员工实时状态与并行分身树、跨项目需求池与分组批量派发、对话内一键直开本地文件与可配置模型策略。",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "homepage": "https://github.com/mundus-ai/antigravity-agent-team",
   "repository": "https://github.com/mundus-ai/antigravity-agent-team",
   "logo": "assets/logo.svg",

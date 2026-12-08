@@ -1,7 +1,7 @@
 # Antigravity Agent Team (`AI 团队`)
 
 [![在线交互演示](https://img.shields.io/badge/Live%20Demo-%E5%9C%A8%E7%BA%BF%E4%BA%A4%E4%BA%92%E6%BC%94%E7%A4%BA-339CFF?style=for-the-badge)](https://mundus-ai.github.io/antigravity-agent-team/)
-[![Version](https://img.shields.io/badge/version-1.1.0-6366F1?style=for-the-badge)](./plugin.json)
+[![Version](https://img.shields.io/badge/version-1.2.0-6366F1?style=for-the-badge)](./plugin.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-10B981?style=for-the-badge)](./LICENSE)
 
 一个适用于 **Google Antigravity** 的通用多智能体研发团队管理**全局插件**（`agent-team`）。  
@@ -25,7 +25,7 @@
 ## 核心特性
 
 - **最高管理员直聊总控**：在侧边栏 / 全局控制台直接对话，自动创建与续聊最高管理员会话，无需手动切窗口。
-- **员工实时状态与并行分身树（`fork`）**：实时镜像蜂群成员真实 `wake_mode`（工作中 / 待机 / 待审批 / 阻塞）与当前动作；支持单名员工同时处理多项独立子任务时派生 `fork` 并行分身，完工合入后自动销毁收起，上下文沉淀回本体。
+- **员工实时状态、可读实时轨迹与并行分身树（`fork`）**：实时镜像蜂群成员真实 `wake_mode` 与当前专注目标；**「实时轨迹」**面板提供阶段清单进度条、中文语义分色时间轴（连续只读自动折叠、默认隐藏英文思考）、去重改动文件清单（重名自动带上级目录并支持单击预览）与执行命令汇总；支持单名员工派生 `fork` 并行分身，完工合入后自动销毁收起。
 - **可自由配置的模型与协作策略（不硬锁模型）**：在「设置」页随时切换默认模型（跟随 Antigravity 默认模型、Gemini / Claude 预设或任意自定义模型 ID），并可选开启「全员统一模型」「改码前先报批」「允许员工并行分身」。
 - **三层岗位模板体系**：
   1. **内置通用 6 岗**（后端/核心、前端/UI、全栈/模块、工程/DevOps、测试/文档、只读架构审查）；
