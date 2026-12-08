@@ -1,0 +1,24 @@
+{
+  "mcpServers": {
+    "team": {
+      "command": "python3",
+      "args": [
+        "-B",
+        "-X",
+        "utf8",
+        "${PLUGIN_ROOT}/server/agent_team_mcp.py",
+        "--data-dir",
+        "${PLUGIN_DATA}",
+        "--ui-html",
+        "${PLUGIN_ROOT}/ui/app.html",
+        "--sdk-js",
+        "${PLUGIN_ROOT}/ui/vendor/ext-apps.min.js"
+      ],
+      "env": {
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONUTF8": "1",
+        "PYTHONIOENCODING": "utf-8"
+      }
+    }
+  }
+}

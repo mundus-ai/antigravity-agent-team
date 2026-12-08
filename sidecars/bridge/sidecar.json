@@ -1,0 +1,21 @@
+{
+  "command": "python3",
+  "args": [
+    "-B",
+    "-X",
+    "utf8",
+    "run_bridge.py"
+  ],
+  "env": {
+    "PYTHONDONTWRITEBYTECODE": "1",
+    "PYTHONUTF8": "1",
+    "PYTHONIOENCODING": "utf-8"
+  },
+  "restart_policy": "always",
+  "display_name": "AI 团队直聊桥接",
+  "description": "监听 AI 团队控制台直聊队列，将消息投递给最高管理员会话并同步跨项目工作区与会话状态。",
+  "has_web_ui": false,
+  "agent_permissions": {
+    "allows_user_interactions": false
+  }
+}
