@@ -1,7 +1,28 @@
 # Antigravity Agent Team (`AI 团队`)
 
+[![在线交互演示](https://img.shields.io/badge/Live%20Demo-%E5%9C%A8%E7%BA%BF%E4%BA%A4%E4%BA%92%E6%BC%94%E7%A4%BA-339CFF?style=for-the-badge)](https://18668612396.github.io/antigravity-agent-team/)
+[![Version](https://img.shields.io/badge/version-1.1.0-6366F1?style=for-the-badge)](./plugin.json)
+[![License: MIT](https://img.shields.io/badge/License-MIT-10B981?style=for-the-badge)](./LICENSE)
+
 一个适用于 **Google Antigravity** 的通用多智能体研发团队管理**全局插件**（`agent-team`）。  
 基于 Antigravity 原生蜂群（Swarm）与 MCP App 架构，为任意代码仓库提供：
+
+> **✨ 无需安装，立即体验**：点击打开 [**在线交互演示（GitHub Pages）**](https://18668612396.github.io/antigravity-agent-team/) —— 可在浏览器中真实切换「对话中心 / 需求池分组 / 岗位模板 / 全局设置」、折展并行分身树、体验新建分组与批量归组、查看代码预览抽屉及深浅双主题。
+
+## 界面预览
+
+### 1. 对话中心 · 员工实时状态、并行分身树与文件直开
+[![对话中心与并行分身树](./assets/screenshots/console-chat.png)](https://18668612396.github.io/antigravity-agent-team/)
+
+### 2. 跨项目需求池 · 分组折叠、批量归组与整组派发
+[![需求池分组视图](./assets/screenshots/console-backlog.png)](https://18668612396.github.io/antigravity-agent-team/)
+
+### 3. 全局设置 · 可配置模型策略、多项目发现与跨设备迁移
+[![全局设置与跨设备迁移](./assets/screenshots/console-settings.png)](https://18668612396.github.io/antigravity-agent-team/)
+
+---
+
+## 核心特性
 
 - **最高管理员直聊总控**：在侧边栏 / 全局控制台直接对话，自动创建与续聊最高管理员会话，无需手动切窗口。
 - **员工实时状态与并行分身树（`fork`）**：实时镜像蜂群成员真实 `wake_mode`（工作中 / 待机 / 待审批 / 阻塞）与当前动作；支持单名员工同时处理多项独立子任务时派生 `fork` 并行分身，完工合入后自动销毁收起，上下文沉淀回本体。
@@ -107,7 +128,11 @@ antigravity-agent-team/
 ├── plugin.json                 # Antigravity 插件清单
 ├── mcp_config.json             # MCP Server 与 MCP App 启动配置
 ├── hooks.json                  # PostToolUse(send_message) & Stop 审计钩子
-├── assets/logo.svg             # 插件图标
+├── assets/
+│   ├── logo.svg                # 插件图标
+│   └── screenshots/            # README 控制台实景截图
+├── docs/
+│   └── index.html              # GitHub Pages 在线交互演示页（纯前端内存模拟）
 ├── rules/AGENTS.md             # 全局协作纪律（不干扰普通单会话）
 ├── skills/team-manager/        # /team-manager 最高管理员协议技能
 ├── sidecars/bridge/            # 内置直聊桥接 Sidecar 清单与相对路径启动器
