@@ -1,0 +1,1465 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>需求池 2.0 交互原型（Bug 缺陷单 + 独立需求助理）· Antigravity Agent Team</title>
+  <meta name="description" content="Antigravity Agent Team 需求池 2.0 交互设计原型：支持功能需求 REQ-xxx 与 Bug 缺陷 BUG-xxx、复现步骤、Cmd/Ctrl+V 粘贴截图以及独立常驻「需求池助理」直聊联动。" />
+  <style>
+/* ============================================================================
+   Antigravity Agent Team Design System (1:1 Aligned with ui/app.html)
+   ============================================================================ */
+:root,
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --ue-chrome: #19171B;
+  --ue-canvas: #121116;
+  --ue-stream: #1B191F;
+  --ue-panel: #201E24;
+  --ue-card: #25232A;
+  --ue-header: #2B2831;
+  --ue-inset: #17151A;
+  --ue-control: #3D3946;
+  --ue-hover: #35313D;
+  --ue-border: #4E4959;
+  --ue-ctrl-border: #413D4A;
+  --ue-subtle: #33303A;
+  --ue-divider: #141217;
+  --ue-scrollbar: #696671;
+
+  --ue-text: #ECECEC;
+  --ue-text-sec: #B8B5C2;
+  --ue-text-muted: #8E8A9C;
+  --ue-text-dim: #797587;
+
+  --ue-accent: #339CFF;
+  --ue-action: #1A73D2;
+  --ue-action-hover: #2282E6;
+  --ue-sel-tint: rgba(51, 156, 255, 0.14);
+  --ue-sel-border: rgba(51, 156, 255, 0.38);
+  --ue-aura: linear-gradient(90deg, #67E8F9 0%, #339CFF 52%, #8B5CF6 100%);
+
+  --ue-chip-info-bg: #16324A;
+  --ue-chip-info-fg: #7CCBFF;
+  --ue-chip-info-border: #25598A;
+
+  --ue-chip-ok-bg: #14352B;
+  --ue-chip-ok-fg: #67DEA9;
+  --ue-chip-ok-border: #1E5B46;
+
+  --ue-chip-warn-bg: #3B2E19;
+  --ue-chip-warn-fg: #F3C66F;
+  --ue-chip-warn-border: #6B4F22;
+
+  --ue-chip-err-bg: #421E22;
+  --ue-chip-err-fg: #FF8A84;
+  --ue-chip-err-border: #7A2F35;
+
+  --ue-chip-pre-bg: #2C2246;
+  --ue-chip-pre-fg: #C4B5FD;
+  --ue-chip-pre-border: #513E82;
+
+  --ue-chip-neu-bg: #2B2832;
+  --ue-chip-neu-fg: #C8C5D0;
+  --ue-chip-neu-border: #464252;
+
+  --ue-code-bg: #141218;
+  --ue-boss-bg: rgba(51, 156, 255, 0.12);
+  --ue-boss-border: rgba(51, 156, 255, 0.34);
+  --ue-bug-accent: #EF4444;
+  --ue-bug-tint: rgba(239, 68, 68, 0.08);
+  --ue-pm-accent: #10B981;
+}
+
+html[data-theme="light"] {
+  color-scheme: light;
+  --ue-chrome: #ECEEF5;
+  --ue-canvas: #E2E5EE;
+  --ue-stream: #F2F4F9;
+  --ue-panel: #F6F7FB;
+  --ue-card: #FFFFFF;
+  --ue-header: #F9FAFD;
+  --ue-inset: #F4F6FA;
+  --ue-control: #E6E8F0;
+  --ue-hover: #EDF0F7;
+  --ue-border: #C8CCD9;
+  --ue-ctrl-border: #D6D9E4;
+  --ue-subtle: #E2E5EE;
+  --ue-divider: #DCDFE9;
+  --ue-scrollbar: #B5B9C9;
+
+  --ue-text: #18161E;
+  --ue-text-sec: #474456;
+  --ue-text-muted: #666276;
+  --ue-text-dim: #8D899C;
+
+  --ue-accent: #1A70CC;
+  --ue-action: #1A70CC;
+  --ue-action-hover: #155EB0;
+  --ue-sel-tint: rgba(26, 112, 204, 0.10);
+  --ue-sel-border: rgba(26, 112, 204, 0.32);
+  --ue-aura: linear-gradient(90deg, #0EA5E9 0%, #2563EB 52%, #7C3AED 100%);
+
+  --ue-chip-info-bg: #E5F2FF;
+  --ue-chip-info-fg: #0E5AA7;
+  --ue-chip-info-border: #B8DBFF;
+
+  --ue-chip-ok-bg: #E3F7EE;
+  --ue-chip-ok-fg: #0D6A46;
+  --ue-chip-ok-border: #B0E5CE;
+
+  --ue-chip-warn-bg: #FEF3DD;
+  --ue-chip-warn-fg: #8A5300;
+  --ue-chip-warn-border: #F3D393;
+
+  --ue-chip-err-bg: #FDE8E8;
+  --ue-chip-err-fg: #B4232A;
+  --ue-chip-err-border: #F6B8B8;
+
+  --ue-chip-pre-bg: #EFEAFF;
+  --ue-chip-pre-fg: #5B34B5;
+  --ue-chip-pre-border: #CFC0FA;
+
+  --ue-chip-neu-bg: #EAEBF2;
+  --ue-chip-neu-fg: #474456;
+  --ue-chip-neu-border: #D2D5E0;
+
+  --ue-code-bg: #F5F6FA;
+  --ue-boss-bg: #E8F3FF;
+  --ue-boss-border: #B5D7FA;
+  --ue-bug-accent: #DC2626;
+  --ue-bug-tint: rgba(220, 38, 38, 0.05);
+  --ue-pm-accent: #059669;
+}
+
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; padding: 0; height: 100%;
+  background: var(--ue-canvas); color: var(--ue-text);
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", sans-serif;
+  font-size: 12.5px; line-height: 1.48;
+  -webkit-font-smoothing: antialiased;
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+.ue-mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }
+.hidden { display: none !important; }
+.ue-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
+.ue-scroll::-webkit-scrollbar-track { background: transparent; }
+.ue-scroll::-webkit-scrollbar-thumb { background: var(--ue-scrollbar); border-radius: 3px; }
+
+/* ---- Top Prototype Control Bar ---- */
+.proto-shell { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+.proto-bar {
+  flex: 0 0 auto; min-height: 36px; padding: 5px 14px;
+  background: var(--ue-chrome); border-bottom: 1px solid var(--ue-border);
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+}
+.proto-left { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.proto-badge {
+  display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px;
+  background: var(--ue-sel-tint); border: 1px solid var(--ue-sel-border);
+  color: var(--ue-accent); font-size: 11px; font-weight: 650;
+}
+.proto-hint { font-size: 11px; color: var(--ue-text-muted); }
+.proto-right { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.seg-group {
+  display: inline-flex; align-items: center; border: 1px solid var(--ue-ctrl-border);
+  border-radius: 5px; overflow: hidden; background: var(--ue-inset);
+}
+.seg-btn {
+  border: none; background: transparent; color: var(--ue-text-muted);
+  padding: 3px 9px; font-size: 11px; cursor: pointer; white-space: nowrap;
+}
+.seg-btn:hover { background: var(--ue-hover); color: var(--ue-text); }
+.seg-btn.active { background: var(--ue-sel-tint); color: var(--ue-accent); font-weight: 600; }
+.seg-btn.bug.active { background: var(--ue-chip-err-bg); color: var(--ue-chip-err-fg); }
+.proto-link {
+  display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 5px;
+  border: 1px solid var(--ue-ctrl-border); background: var(--ue-card); color: var(--ue-text-sec);
+  text-decoration: none; font-size: 11px;
+}
+.proto-link:hover { border-color: var(--ue-accent); color: var(--ue-accent); }
+
+/* ---- Console Top Dock ---- */
+.console-frame { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; background: var(--ue-panel); }
+.top-dock {
+  flex: 0 0 38px; background: var(--ue-chrome); border-bottom: 1px solid var(--ue-divider);
+  padding: 0 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+}
+.dock-left { display: flex; align-items: center; gap: 14px; }
+.brand { display: inline-flex; align-items: center; gap: 7px; font-weight: 650; font-size: 12.5px; }
+.brand-icon {
+  width: 20px; height: 20px; border-radius: 5px; background: var(--ue-sel-tint);
+  border: 1px solid var(--ue-sel-border); display: inline-flex; align-items: center; justify-content: center; color: var(--ue-accent);
+}
+.dock-tabs { display: flex; align-items: center; gap: 3px; }
+.dock-tab {
+  height: 38px; padding: 0 10px; color: var(--ue-text-muted); font-size: 12px;
+  display: inline-flex; align-items: center; gap: 6px; border-bottom: 2px solid transparent;
+}
+.dock-tab.active { color: var(--ue-text); font-weight: 600; border-bottom-color: var(--ue-accent); }
+.dock-right { display: flex; align-items: center; gap: 7px; }
+
+/* ---- Chips, Inputs & Buttons ---- */
+.ue-chip {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 4px;
+  font-size: 11px; font-weight: 500; border: 1px solid var(--ue-chip-neu-border);
+  background: var(--ue-chip-neu-bg); color: var(--ue-chip-neu-fg); white-space: nowrap;
+}
+.ue-chip.sm { padding: 1px 6px; font-size: 10.5px; }
+.ue-chip.info { background: var(--ue-chip-info-bg); color: var(--ue-chip-info-fg); border-color: var(--ue-chip-info-border); }
+.ue-chip.ok { background: var(--ue-chip-ok-bg); color: var(--ue-chip-ok-fg); border-color: var(--ue-chip-ok-border); }
+.ue-chip.warn { background: var(--ue-chip-warn-bg); color: var(--ue-chip-warn-fg); border-color: var(--ue-chip-warn-border); }
+.ue-chip.err { background: var(--ue-chip-err-bg); color: var(--ue-chip-err-fg); border-color: var(--ue-chip-err-border); }
+.ue-chip.pre { background: var(--ue-chip-pre-bg); color: var(--ue-chip-pre-fg); border-color: var(--ue-chip-pre-border); }
+.ue-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; display: inline-block; flex: 0 0 6px; }
+.ue-dot.pulse { animation: uePulse 1.6s ease-in-out infinite; }
+@keyframes uePulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+.ue-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  height: 27px; padding: 0 10px; border-radius: 5px; border: 1px solid var(--ue-ctrl-border);
+  background: var(--ue-control); color: var(--ue-text); font-size: 11.5px; font-weight: 500;
+  cursor: pointer; white-space: nowrap; transition: background 100ms ease, border-color 100ms ease;
+}
+.ue-btn:hover { background: var(--ue-hover); border-color: var(--ue-border); }
+.ue-btn.sm { height: 23px; padding: 0 8px; font-size: 11px; }
+.ue-btn.primary { background: var(--ue-action); border-color: var(--ue-action); color: #fff; }
+.ue-btn.primary:hover { background: var(--ue-action-hover); }
+.ue-btn.bug { background: var(--ue-chip-err-bg); border-color: var(--ue-chip-err-border); color: var(--ue-chip-err-fg); }
+.ue-btn.bug:hover { filter: brightness(1.1); }
+.ue-btn.pm { background: var(--ue-chip-ok-bg); border-color: var(--ue-chip-ok-border); color: var(--ue-chip-ok-fg); }
+.ue-btn.pm.active { box-shadow: 0 0 0 1px var(--ue-pm-accent); }
+.ue-btn.subtle { background: var(--ue-inset); }
+.ue-btn.subtle.active { background: var(--ue-sel-tint); border-color: var(--ue-sel-border); color: var(--ue-accent); }
+.ue-btn.ghost { background: transparent; border-color: transparent; color: var(--ue-text-muted); }
+.ue-btn.ghost:hover { background: var(--ue-hover); color: var(--ue-text); }
+
+.ue-input, .ue-select, .ue-textarea {
+  background: var(--ue-inset); border: 1px solid var(--ue-ctrl-border); border-radius: 5px;
+  color: var(--ue-text); font-size: 12px; outline: none;
+}
+.ue-input, .ue-select { height: 28px; padding: 0 8px; }
+.ue-textarea { padding: 7px 9px; resize: vertical; line-height: 1.5; }
+.ue-input:focus, .ue-select:focus, .ue-textarea:focus { border-color: var(--ue-accent); }
+
+/* ---- Main Split Layout: Backlog Board (Left) + Intake PM Chat (Right) ---- */
+.backlog-split {
+  flex: 1 1 auto; min-height: 0; display: flex; overflow: hidden;
+}
+.backlog-board {
+  flex: 1 1 auto; min-width: 0; overflow-y: auto;
+  padding: 12px 16px 20px; display: flex; flex-direction: column; gap: 11px;
+}
+
+.page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.page-title { font-size: 14px; font-weight: 650; display: flex; align-items: center; gap: 8px; }
+.page-sub { font-size: 11.5px; color: var(--ue-text-muted); margin-top: 2px; }
+.head-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+/* KPI Strip */
+.kpi-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.kpi-card {
+  background: var(--ue-card); border: 1px solid var(--ue-subtle); border-radius: 6px;
+  padding: 8px 11px; text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 2px;
+  transition: border-color 100ms ease, background 100ms ease;
+}
+.kpi-card:hover { background: var(--ue-hover); }
+.kpi-card.active { border-color: var(--ue-sel-border); background: var(--ue-sel-tint); }
+.kpi-card.bug-kpi.active { border-color: var(--ue-chip-err-border); background: var(--ue-bug-tint); }
+.kpi-lbl { font-size: 10px; font-weight: 650; letter-spacing: 0.04em; color: var(--ue-text-muted); }
+.kpi-val { font-size: 20px; font-weight: 700; line-height: 1.2; }
+
+/* Filter Bar */
+.filter-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.filter-left, .filter-right { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+/* Create / Edit Form Card */
+.bl-form {
+  background: var(--ue-card); border: 1px solid var(--ue-sel-border); border-radius: 7px;
+  padding: 12px 14px; display: flex; flex-direction: column; gap: 9px;
+}
+.bl-form.is-bug { border-color: var(--ue-chip-err-border); }
+.form-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.form-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+/* Screenshot Paste Dropzone */
+.paste-zone {
+  border: 1px dashed var(--ue-border); border-radius: 6px; padding: 8px 10px;
+  background: var(--ue-inset); display: flex; flex-direction: column; gap: 7px;
+}
+.paste-zone-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 11px; color: var(--ue-text-muted); }
+.thumb-strip { display: flex; flex-wrap: wrap; gap: 6px; }
+.thumb-chip {
+  position: relative; display: inline-flex; align-items: center; gap: 6px;
+  padding: 3px 7px 3px 4px; border-radius: 5px; border: 1px solid var(--ue-ctrl-border);
+  background: var(--ue-card); font-size: 11px; cursor: pointer;
+}
+.thumb-chip:hover { border-color: var(--ue-accent); }
+.thumb-img { width: 34px; height: 24px; object-fit: cover; border-radius: 3px; border: 1px solid var(--ue-subtle); }
+.thumb-rm {
+  border: none; background: transparent; color: var(--ue-text-muted); cursor: pointer;
+  padding: 0 2px; font-size: 12px; line-height: 1;
+}
+.thumb-rm:hover { color: var(--ue-chip-err-fg); }
+
+/* Grouped Collapsible Sections */
+.groups-wrap { display: flex; flex-direction: column; gap: 11px; }
+.group-sec {
+  background: var(--ue-card); border: 1px solid var(--ue-subtle); border-radius: 7px; overflow: hidden;
+}
+.group-head {
+  padding: 8px 12px; background: var(--ue-header); border-bottom: 1px solid var(--ue-subtle);
+  border-left: 3px solid var(--grp-accent, var(--ue-accent));
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; cursor: pointer;
+}
+.group-sec.is-collapsed .group-head { border-bottom: none; }
+.group-left { display: flex; align-items: center; gap: 7px; min-width: 0; flex-wrap: wrap; }
+.group-name { font-size: 12.5px; font-weight: 650; }
+.group-desc { font-size: 11px; color: var(--ue-text-muted); }
+.group-actions { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.group-body { padding: 10px 12px; }
+
+/* Cards */
+.card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 9px; }
+.bl-card {
+  background: var(--ue-panel); border: 1px solid var(--ue-subtle);
+  border-left: 3px solid var(--card-accent, var(--ue-accent));
+  border-radius: 6px; padding: 10px 11px; display: flex; flex-direction: column; gap: 7px;
+  transition: border-color 180ms ease, box-shadow 180ms ease, background 180ms ease;
+}
+.bl-card.is-bug { background: linear-gradient(180deg, var(--ue-bug-tint) 0%, var(--ue-panel) 48%); }
+.bl-card.is-flash {
+  box-shadow: 0 0 0 2px var(--ue-accent);
+  border-color: var(--ue-accent);
+}
+.card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; }
+.card-title { font-size: 12.5px; font-weight: 650; line-height: 1.38; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.card-meta { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; font-size: 11px; color: var(--ue-text-muted); }
+.card-desc { font-size: 11.5px; color: var(--ue-text-sec); line-height: 1.5; }
+.repro-box {
+  background: var(--ue-inset); border: 1px solid var(--ue-subtle); border-radius: 5px;
+  padding: 6px 8px; font-size: 11px; color: var(--ue-text-sec); white-space: pre-line; line-height: 1.48;
+}
+.repro-lbl { font-size: 10px; font-weight: 650; color: var(--ue-chip-err-fg); margin-bottom: 2px; }
+.card-controls { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; padding-top: 3px; border-top: 1px solid var(--ue-subtle); }
+
+/* ============================================================================
+   RIGHT PANE: INDEPENDENT BACKLOG INTAKE ASSISTANT (PM / QA AGENT)
+   ============================================================================ */
+.intake-pane {
+  width: 400px;
+  flex: 0 0 400px;
+  background: var(--ue-stream);
+  border-left: 1px solid var(--ue-border);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.intake-head {
+  flex: 0 0 auto;
+  padding: 10px 12px 9px;
+  background: var(--ue-header);
+  border-bottom: 1px solid var(--ue-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.intake-head-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.intake-title-wrap { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.intake-avatar {
+  width: 26px; height: 26px; border-radius: 6px;
+  background: var(--ue-chip-ok-bg); border: 1px solid var(--ue-chip-ok-border);
+  color: var(--ue-chip-ok-fg); display: inline-flex; align-items: center; justify-content: center;
+  font-size: 12px; font-weight: 700; flex: 0 0 26px;
+}
+.intake-title { font-size: 13px; font-weight: 650; }
+.intake-sub { font-size: 10.5px; color: var(--ue-text-muted); }
+
+.intake-status-strip {
+  padding: 5px 8px; border-radius: 5px; background: var(--ue-inset); border: 1px solid var(--ue-subtle);
+  display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
+  font-size: 10.5px; color: var(--ue-text-muted);
+}
+.intake-model-sel {
+  height: 22px; padding: 0 6px; font-size: 10.5px; border-radius: 4px;
+  background: var(--ue-card); border: 1px solid var(--ue-ctrl-border); color: var(--ue-text);
+}
+
+.intake-messages {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto;
+  padding: 11px 12px; display: flex; flex-direction: column; gap: 10px;
+}
+.imsg {
+  display: flex; flex-direction: column; gap: 5px;
+  padding: 9px 11px; border-radius: 7px; font-size: 12px; line-height: 1.52;
+  border: 1px solid var(--ue-subtle); background: var(--ue-card);
+}
+.imsg.user {
+  background: var(--ue-boss-bg); border-color: var(--ue-boss-border); align-self: flex-end; max-width: 94%;
+}
+.imsg.pm { align-self: flex-start; max-width: 96%; }
+.imsg-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 10.5px; color: var(--ue-text-muted); }
+.imsg-tools { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 2px; }
+.jump-card-btn {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 4px;
+  border: 1px solid var(--ue-sel-border); background: var(--ue-sel-tint); color: var(--ue-accent);
+  font-size: 11px; font-weight: 600; cursor: pointer;
+}
+.jump-card-btn.bug { border-color: var(--ue-chip-err-border); background: var(--ue-chip-err-bg); color: var(--ue-chip-err-fg); }
+.jump-card-btn:hover { filter: brightness(1.1); }
+
+/* Intake Composer */
+.intake-composer {
+  flex: 0 0 auto; padding: 9px 12px 11px; background: var(--ue-panel);
+  border-top: 1px solid var(--ue-subtle); display: flex; flex-direction: column; gap: 6px;
+}
+.quick-chips { display: flex; gap: 4px; overflow-x: auto; padding-bottom: 1px; }
+.q-chip {
+  flex: 0 0 auto; height: 22px; padding: 0 8px; border-radius: 4px;
+  border: 1px solid var(--ue-subtle); background: var(--ue-inset); color: var(--ue-text-sec);
+  font-size: 10.5px; cursor: pointer; white-space: nowrap;
+}
+.q-chip:hover { background: var(--ue-hover); color: var(--ue-text); border-color: var(--ue-border); }
+
+.intake-well {
+  background: var(--ue-inset); border: 1px solid var(--ue-ctrl-border); border-radius: 6px;
+  padding: 7px 8px; display: flex; flex-direction: column; gap: 6px;
+}
+.intake-well:focus-within { border-color: var(--ue-pm-accent); }
+.intake-ta {
+  width: 100%; min-height: 46px; max-height: 110px; border: none; background: transparent;
+  outline: none; resize: none; font-size: 12px; line-height: 1.5; color: var(--ue-text);
+}
+.intake-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+
+/* Lightbox Modal */
+.lightbox {
+  position: fixed; inset: 0; background: rgba(0, 0, 0, 0.72);
+  display: flex; align-items: center; justify-content: center; padding: 24px; z-index: 120;
+}
+.lightbox-inner {
+  background: var(--ue-card); border: 1px solid var(--ue-border); border-radius: 8px;
+  max-width: 780px; width: 100%; overflow: hidden; display: flex; flex-direction: column;
+}
+.lightbox-head {
+  padding: 8px 12px; background: var(--ue-header); border-bottom: 1px solid var(--ue-subtle);
+  display: flex; align-items: center; justify-content: space-between; font-size: 12px;
+}
+.lightbox-body { padding: 14px; display: flex; justify-content: center; background: var(--ue-code-bg); }
+.lightbox-body img { max-width: 100%; max-height: 68vh; border-radius: 4px; }
+
+.proto-toast {
+  position: fixed; left: 50%; transform: translateX(-50%); bottom: 16px;
+  padding: 7px 14px; border-radius: 6px; background: var(--ue-card);
+  border: 1px solid var(--ue-sel-border); color: var(--ue-text); font-size: 12px; z-index: 130;
+}
+  </style>
+</head>
+<body>
+  <div class="proto-shell">
+    <!-- Top Prototype Bar -->
+    <div class="proto-bar">
+      <div class="proto-left">
+        <span class="proto-badge">✨ 需求池 2.0 交互原型 · Bug 单 + 独立需求助理 (v1.3 设计稿)</span>
+        <span class="proto-hint">可直接在右侧给助理发消息或 Cmd/Ctrl+V 粘贴截图，左侧卡片墙将实时新增 BUG / REQ 并高亮定位</span>
+      </div>
+      <div class="proto-right">
+        <div class="seg-group">
+          <button class="seg-btn active" id="layout-split" type="button">左右分栏（含助理）</button>
+          <button class="seg-btn" id="layout-board" type="button">仅看需求池</button>
+        </div>
+        <div class="seg-group">
+          <button class="seg-btn active" id="theme-dark" type="button">🌙 深色</button>
+          <button class="seg-btn" id="theme-light" type="button">☀️ 浅色</button>
+        </div>
+        <a class="proto-link" href="./index.html">控制台完整演示 ↗</a>
+        <a class="proto-link" href="https://github.com/mundus-ai/antigravity-agent-team" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+      </div>
+    </div>
+
+    <!-- Console Frame -->
+    <div class="console-frame">
+      <header class="top-dock">
+        <div class="dock-left">
+          <span class="brand">
+            <span class="brand-icon">
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><polygon points="8,1.5 13.5,4.7 13.5,11.3 8,14.5 2.5,11.3 2.5,4.7"/></svg>
+            </span>
+            <span>AI 团队</span>
+          </span>
+          <div class="dock-tabs">
+            <span class="dock-tab">对话中心 <span class="ue-chip sm info ue-mono">18</span></span>
+            <span class="dock-tab active">需求池 <span class="ue-chip sm err ue-mono" id="dock-bug-cnt">2 BUG</span></span>
+            <span class="dock-tab">任务看板</span>
+            <span class="dock-tab">岗位模板</span>
+            <span class="dock-tab">设置</span>
+          </div>
+        </div>
+        <div class="dock-right">
+          <span class="ue-chip info"><span class="ue-dot pulse"></span>总控蜂群 · 2/6 工作中</span>
+          <span class="ue-chip ok"><span class="ue-dot"></span>需求助理空闲</span>
+        </div>
+      </header>
+
+      <div class="backlog-split">
+        <!-- LEFT: Upgraded Backlog Board (Features + Bugs + Groups) -->
+        <section class="backlog-board ue-scroll" id="backlog-board">
+          <div class="page-head">
+            <div>
+              <div class="page-title">
+                <span>需求池（功能需求 &amp; Bug 缺陷）</span>
+                <span class="ue-chip sm pre">跨项目共享</span>
+              </div>
+              <div class="page-sub">随时通过右侧独立「需求池助理」口头记需求、贴图报 Bug 与整理分组，完全不打断正在干活的最高管理员团队。</div>
+            </div>
+            <div class="head-actions">
+              <button class="ue-btn subtle" id="btn-new-bug" type="button" style="border-color:var(--ue-chip-err-border);color:var(--ue-chip-err-fg);">+ 快速报 Bug</button>
+              <button class="ue-btn primary" id="btn-new-feat" type="button">+ 新建需求单</button>
+              <button class="ue-btn pm active" id="btn-toggle-pm" type="button">💬 需求池助理</button>
+            </div>
+          </div>
+
+          <!-- KPI Tiles -->
+          <div class="kpi-row" id="kpi-row"></div>
+
+          <!-- Type + Status Filters -->
+          <div class="filter-bar">
+            <div class="filter-left">
+              <div class="seg-group" id="type-filter-seg">
+                <button class="seg-btn active" data-type-filter="all" type="button">全部</button>
+                <button class="seg-btn" data-type-filter="feature" type="button">功能需求 REQ</button>
+                <button class="seg-btn bug" data-type-filter="bug" type="button">Bug 缺陷 BUG</button>
+              </div>
+              <button class="ue-btn sm subtle active" data-st-filter="open" type="button">待启动</button>
+              <button class="ue-btn sm subtle" data-st-filter="all" type="button">全部状态</button>
+            </div>
+            <div class="filter-right">
+              <input class="ue-input" id="bl-search" style="width:185px;height:24px;font-size:11px;" type="text" placeholder="搜索编号、标题或复现步骤…" />
+            </div>
+          </div>
+
+          <!-- Collapsible New Item Form (Feature / Bug + Paste Screenshot) -->
+          <form class="bl-form hidden" id="item-form">
+            <div class="form-row" style="justify-content:space-between;">
+              <div class="form-row">
+                <strong id="form-heading" style="font-size:12.5px;">新建条目</strong>
+                <div class="seg-group">
+                  <button class="seg-btn active" id="ft-feature" type="button">✨ 功能需求 (REQ)</button>
+                  <button class="seg-btn bug" id="ft-bug" type="button">🐛 Bug 缺陷 (BUG)</button>
+                </div>
+              </div>
+              <button class="ue-btn sm ghost" id="btn-close-form" type="button">关闭</button>
+            </div>
+            <div class="form-grid-2">
+              <input class="ue-input" id="f-title" type="text" placeholder="标题（简明描述需求目标或 Bug 现象）…" required />
+              <div class="form-row">
+                <select class="ue-select" id="f-group" style="flex:1;"></select>
+                <select class="ue-select" id="f-prio" style="width:92px;">
+                  <option value="urgent">紧急</option>
+                  <option value="high" selected>高</option>
+                  <option value="normal">中</option>
+                  <option value="low">低</option>
+                </select>
+              </div>
+            </div>
+            <textarea class="ue-textarea" id="f-desc" rows="2" placeholder="详细背景、目标或期望结果…"></textarea>
+            <div id="f-bug-extra" class="hidden" style="display:flex;flex-direction:column;gap:8px;">
+              <div>
+                <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
+                  <span style="font-size:11px;font-weight:600;color:var(--ue-chip-err-fg);">复现步骤 &amp; 期望 / 实际表现</span>
+                  <button class="ue-btn sm ghost" id="btn-fill-bug-tpl" type="button">一键填入模板</button>
+                </div>
+                <textarea class="ue-textarea" id="f-repro" rows="3" style="width:100%;" placeholder="1. 操作路径…&#10;2. 期望表现…&#10;3. 实际报错/现象…"></textarea>
+              </div>
+              <div class="paste-zone" id="form-paste-zone">
+                <div class="paste-zone-head">
+                  <span>📎 截图 / 日志附件：在此表单内直接按 <strong>Cmd/Ctrl + V</strong> 粘贴剪贴板截图，或选择本地图片</span>
+                  <div style="display:flex;gap:5px;">
+                    <label class="ue-btn sm subtle" style="cursor:pointer;">选择图片<input id="f-file-input" type="file" accept="image/*" class="hidden" /></label>
+                    <button class="ue-btn sm subtle" id="btn-demo-paste-form" type="button">模拟粘贴截图</button>
+                  </div>
+                </div>
+                <div class="thumb-strip" id="form-thumbs"></div>
+              </div>
+            </div>
+            <div class="form-row" style="justify-content:flex-end;">
+              <button class="ue-btn sm ghost" id="btn-cancel-form" type="button">取消</button>
+              <button class="ue-btn sm primary" id="btn-submit-form" type="submit">存入需求池</button>
+            </div>
+          </form>
+
+          <!-- Groups Container -->
+          <div class="groups-wrap" id="groups-wrap"></div>
+        </section>
+
+        <!-- RIGHT: Independent Backlog Intake Assistant Split Pane -->
+        <aside class="intake-pane" id="intake-pane">
+          <div class="intake-head">
+            <div class="intake-head-row">
+              <div class="intake-title-wrap">
+                <span class="intake-avatar">PM</span>
+                <div>
+                  <div class="intake-title">需求池助理 <span class="ue-chip sm ok" style="margin-left:4px;">独立常驻</span></div>
+                  <div class="intake-sub">产品 &amp; QA 录入员 · 随时记录需求/Bug/打组</div>
+                </div>
+              </div>
+              <div style="display:flex;align-items:center;gap:4px;">
+                <button class="ue-btn sm subtle" id="btn-new-pm-chat" type="button" title="上下文太长时清零助理对话，不影响需求池与总控">+ 新对话</button>
+                <button class="ue-btn sm ghost" id="btn-hide-pm" type="button">收起</button>
+              </div>
+            </div>
+            <div class="intake-status-strip">
+              <span>⚡ 独立模型（不抢总控额度）</span>
+              <select class="intake-model-sel" id="pm-model-sel" title="在设置中可为需求池助理单独指定模型">
+                <option value="gemini-3-flash" selected>Gemini 3 Flash（推荐 · 秒回）</option>
+                <option value="">跟随全局默认模型</option>
+                <option value="gemini-3.1-pro-high">Gemini 3.1 Pro (High)</option>
+                <option value="claude-sonnet-4-6">Claude Sonnet 4.6</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Assistant Chat Messages -->
+          <div class="intake-messages ue-scroll" id="intake-messages"></div>
+
+          <!-- Assistant Composer -->
+          <div class="intake-composer">
+            <div class="quick-chips">
+              <button class="q-chip" data-quick="刚才测试发现高 DPI 屏幕下场景视口缩放错位，帮我记个高优 Bug 放到「待修 Bug 专项」组" type="button">🐛 口头报 Bug</button>
+              <button class="q-chip" data-quick="以后想给导出向导增加预设保存功能，先记一条需求单放到「编辑器体验升级」组" type="button">✨ 记新需求</button>
+              <button class="q-chip" data-quick="帮我把未分组的需求自动归入「编辑器体验升级」组" type="button">🗂️ 一键归组</button>
+              <button class="q-chip" data-quick="帮我盘点下当前还有多少未修 Bug 和待启动需求" type="button">📊 盘点进度</button>
+            </div>
+            <div class="intake-well" id="pm-composer-well">
+              <div class="thumb-strip hidden" id="pm-composer-thumbs"></div>
+              <textarea class="intake-ta" id="pm-input" placeholder="直接对我讲新想法、贴图报 Bug（支持 Cmd/Ctrl+V 粘贴截图）或让我整理分组…"></textarea>
+              <div class="intake-foot">
+                <div style="display:flex;align-items:center;gap:5px;">
+                  <label class="ue-btn sm subtle" style="cursor:pointer;" title="附加截图">📎 截图<input id="pm-file-input" type="file" accept="image/*" class="hidden" /></label>
+                  <button class="ue-btn sm ghost" id="btn-demo-paste-pm" type="button" title="无需剪贴板即可体验粘贴截图">模拟贴图</button>
+                </div>
+                <button class="ue-btn sm primary" id="btn-send-pm" type="button">发送给助理 →</button>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </div>
+  </div>
+
+  <!-- Screenshot Lightbox -->
+  <div class="lightbox hidden" id="lightbox">
+    <div class="lightbox-inner">
+      <div class="lightbox-head">
+        <strong id="lb-title" class="ue-mono"></strong>
+        <button class="ue-btn sm ghost" id="lb-close" type="button">关闭</button>
+      </div>
+      <div class="lightbox-body"><img id="lb-img" alt="Bug 截图预览" /></div>
+    </div>
+  </div>
+
+  <div class="proto-toast hidden" id="proto-toast"></div>
+
+  <script>
+(() => {
+  // Generate realistic inline SVG data-URI demo screenshots (100% self-contained, 0 network)
+  function makeDemoShot(title, subtitle, accent = "#EF4444") {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360">
+      <rect width="640" height="360" fill="#17151A"/>
+      <rect x="0" y="0" width="640" height="34" fill="#25232A"/>
+      <circle cx="18" cy="17" r="5" fill="#FF5F56"/><circle cx="34" cy="17" r="5" fill="#FFBD2E"/><circle cx="50" cy="17" r="5" fill="#27C93F"/>
+      <text x="72" y="21" fill="#B8B5C2" font-family="ui-monospace,Menlo,monospace" font-size="12">${title}</text>
+      <rect x="24" y="54" width="592" height="210" rx="8" fill="#201E24" stroke="${accent}" stroke-width="2" stroke-dasharray="6 4"/>
+      <text x="48" y="106" fill="${accent}" font-family="-apple-system,PingFang SC,sans-serif" font-size="18" font-weight="700">⚠ 异常复现截图（原型示例）</text>
+      <text x="48" y="142" fill="#ECECEC" font-family="-apple-system,PingFang SC,sans-serif" font-size="14">${subtitle}</text>
+      <rect x="48" y="170" width="540" height="68" rx="6" fill="#141218"/>
+      <text x="64" y="198" fill="#FF8A84" font-family="ui-monospace,Menlo,monospace" font-size="12">[WARN] DPI scale changed 1.0 -> 2.0 during PlayMode transition</text>
+      <text x="64" y="220" fill="#7CCBFF" font-family="ui-monospace,Menlo,monospace" font-size="12">[TRACE] CameraViewport rect offset=(+14.2px, -8.5px) jitter detected</text>
+      <text x="24" y="302" fill="#8E8A9C" font-family="ui-monospace,Menlo,monospace" font-size="11">已自动落盘：~/.gemini/antigravity/agent_team_state/attachments/${title}</text>
+      <text x="24" y="324" fill="#67DEA9" font-family="-apple-system,PingFang SC,sans-serif" font-size="11">派发给最高管理员时将自动附带该截图路径，方便员工直接 read_file 识图定位</text>
+    </svg>`;
+    return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+  }
+
+  const DEMO_SHOT_1 = {
+    name: "playmode-dpi-jitter.png",
+    dataUrl: makeDemoShot("playmode-dpi-jitter.png", "切 Play Mode 拖动至 2x 屏幕时视口镜头出现抖动偏移", "#EF4444"),
+  };
+  const DEMO_SHOT_2 = {
+    name: "inspector-flicker.png",
+    dataUrl: makeDemoShot("inspector-flicker.png", "连续切换材质节点属性时右侧面板短暂闪烁", "#F59E0B"),
+  };
+
+  const state = {
+    theme: "dark",
+    showPmPane: true,
+    typeFilter: "all",       // "all" | "feature" | "bug"
+    statusFilter: "open",    // "open" | "all"
+    query: "",
+    collapsedGroups: new Set(),
+    flashItemId: "",
+    showForm: false,
+    formType: "feature",
+    formAttachments: [],
+    pmAttachments: [],
+    nextReqSeq: 4,
+    nextBugSeq: 3,
+    groups: [
+      { name: "待修 Bug 专项", description: "集中收集非阻塞缺陷，含复现步骤与截图，攒批派发统一根治", color: "#EF4444" },
+      { name: "编辑器体验升级", description: "工作流打磨、快捷键与可视化工具迭代", color: "#38BDF8" },
+    ],
+    items: [
+      {
+        id: "BUG-001",
+        itemType: "bug",
+        title: "切 Play Mode 拖动到高 DPI 副屏时镜头出现明显抖动",
+        description: "多屏不同缩放比（1x → 2x）下进入 Play Mode 后，视口投影矩阵与鼠标增量未同步刷新。",
+        reproSteps: "1. 主屏 1x 进入 Play Mode\n2. 将编辑器窗口拖到 2x Retina 副屏\n3. 拖动右键旋转视角，画面出现周期性回弹抖动",
+        priority: "urgent",
+        status: "ready",
+        groupName: "待修 Bug 专项",
+        projectName: "AcmeStudio",
+        tags: ["编辑器", "DPI"],
+        attachments: [DEMO_SHOT_1],
+        updatedAt: "17:44",
+      },
+      {
+        id: "BUG-002",
+        itemType: "bug",
+        title: "连续快速切换材质 Inspector 时属性折叠区偶发闪烁",
+        description: "选中不同 Shader 变体材质后，自定义折叠状态重置导致布局跳动一帧。",
+        reproSteps: "1. 在资源面板快速上下键切换 5 个不同材质\n2. 观察右侧属性栏高度出现一帧白闪",
+        priority: "high",
+        status: "backlog",
+        groupName: "待修 Bug 专项",
+        projectName: "AcmeStudio",
+        tags: ["前端 / UI"],
+        attachments: [DEMO_SHOT_2],
+        updatedAt: "17:38",
+      },
+      {
+        id: "REQ-001",
+        itemType: "feature",
+        title: "支持将常用视口布局保存为可分享的预设模板",
+        description: "允许开发者保存自定义窗口分栏预设，并导出 JSON 给团队成员一键复用。",
+        reproSteps: "",
+        priority: "high",
+        status: "ready",
+        groupName: "编辑器体验升级",
+        projectName: "AcmeStudio",
+        tags: ["编辑器", "体验"],
+        attachments: [],
+        updatedAt: "16:20",
+      },
+      {
+        id: "REQ-002",
+        itemType: "feature",
+        title: "全局命令面板支持拼音首字母模糊检索",
+        description: "按 Cmd+K 唤出命令面板后，输入中文拼音首字母即可快速定位菜单与脚本动作。",
+        reproSteps: "",
+        priority: "normal",
+        status: "backlog",
+        groupName: "编辑器体验升级",
+        projectName: "AcmeStudio",
+        tags: ["前端 / UI"],
+        attachments: [],
+        updatedAt: "15:10",
+      },
+      {
+        id: "REQ-003",
+        itemType: "feature",
+        title: "CLI 构建完成后可选发送桌面系统通知",
+        description: "长耗时打包任务结束时通过系统原生通知提醒结果与耗时。",
+        reproSteps: "",
+        priority: "low",
+        status: "backlog",
+        groupName: "",
+        projectName: "AcmeStudio",
+        tags: ["CLI / 构建"],
+        attachments: [],
+        updatedAt: "昨天",
+      },
+    ],
+    pmMessages: [
+      {
+        role: "pm",
+        time: "17:40",
+        text: "你好！我是独立常驻的 **需求池助理**（不占用最高管理员和正在干活的蜂群）。你可以直接对我口头讲新想法、贴截图报 Bug，或让我帮你把散落的需求归组整理；等总控空闲时再一键派发开工。",
+        actions: [],
+        attachments: [],
+      },
+      {
+        role: "user",
+        time: "17:44",
+        text: "刚才切 Play Mode 拖动窗口到 2x 屏幕时镜头抖动很明显，帮我记个紧急 Bug 放到「待修 Bug 专项」组里，等渲染组忙完再统一修。",
+        actions: [],
+        attachments: [DEMO_SHOT_1],
+      },
+      {
+        role: "pm",
+        time: "17:44",
+        text: "已整理并入库为缺陷单 **BUG-001**（含复现步骤与截图附件），归入分组 **「待修 Bug 专项」**，未打扰当前最高管理员。\n\n你可以点击下方按钮直接定位卡片，或继续补充其他 Bug：",
+        actions: [{ id: "BUG-001", type: "bug", label: "定位到 BUG-001 ↗" }],
+        attachments: [],
+      },
+    ],
+  };
+
+  function esc(s) {
+    return String(s ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  let toastTimer = null;
+  function showToast(msg) {
+    const el = document.getElementById("proto-toast");
+    el.textContent = msg;
+    el.classList.remove("hidden");
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.add("hidden"), 2800);
+  }
+
+  function openLightbox(att) {
+    document.getElementById("lb-title").textContent = att.name;
+    document.getElementById("lb-img").src = att.dataUrl;
+    document.getElementById("lightbox").classList.remove("hidden");
+  }
+
+  function highlightItem(itemId) {
+    state.flashItemId = itemId;
+    const item = state.items.find((x) => x.id === itemId);
+    if (item && item.groupName) state.collapsedGroups.delete(item.groupName);
+    renderBoard();
+    const card = document.querySelector(`[data-item-id="${itemId}"]`);
+    if (card) card.scrollIntoView({ behavior: "smooth", block: "center" });
+    setTimeout(() => {
+      if (state.flashItemId === itemId) {
+        state.flashItemId = "";
+        renderBoard();
+      }
+    }, 2200);
+  }
+
+  function handlePasteImage(ev, targetList, onDone) {
+    const items = ev.clipboardData?.items || [];
+    for (const item of items) {
+      if (item.type && item.type.startsWith("image/")) {
+        ev.preventDefault();
+        const file = item.getAsFile();
+        if (!file) continue;
+        const reader = new FileReader();
+        reader.onload = () => {
+          const ts = new Date().toTimeString().slice(0, 8).replace(/:/g, "");
+          targetList.push({ name: `pasted-shot-${ts}.png`, dataUrl: String(reader.result || "") });
+          showToast("已粘贴剪贴板截图（落盘到 attachments/）");
+          onDone();
+        };
+        reader.readAsDataURL(file);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function handleFileInput(inputEl, targetList, onDone) {
+    const file = inputEl.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      targetList.push({ name: file.name || "screenshot.png", dataUrl: String(reader.result || "") });
+      showToast(`已附加图片：${file.name}`);
+      inputEl.value = "";
+      onDone();
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function renderFormThumbs() {
+    const wrap = document.getElementById("form-thumbs");
+    if (!state.formAttachments.length) {
+      wrap.innerHTML = `<span style="font-size:10.5px;color:var(--ue-text-dim);">暂未附加截图</span>`;
+      return;
+    }
+    wrap.innerHTML = state.formAttachments
+      .map(
+        (a, idx) => `
+        <span class="thumb-chip" data-lb-form="${idx}">
+          <img class="thumb-img" src="${a.dataUrl}" alt="${esc(a.name)}" />
+          <span class="ue-mono">${esc(a.name)}</span>
+          <button class="thumb-rm" data-rm-form="${idx}" type="button" title="移除">×</button>
+        </span>
+      `
+      )
+      .join("");
+    for (const rm of wrap.querySelectorAll("[data-rm-form]")) {
+      rm.onclick = (e) => {
+        e.stopPropagation();
+        state.formAttachments.splice(Number(rm.getAttribute("data-rm-form")), 1);
+        renderFormThumbs();
+      };
+    }
+    for (const ch of wrap.querySelectorAll("[data-lb-form]")) {
+      ch.onclick = () => openLightbox(state.formAttachments[Number(ch.getAttribute("data-lb-form"))]);
+    }
+  }
+
+  function renderPmComposerThumbs() {
+    const wrap = document.getElementById("pm-composer-thumbs");
+    wrap.classList.toggle("hidden", !state.pmAttachments.length);
+    wrap.innerHTML = state.pmAttachments
+      .map(
+        (a, idx) => `
+        <span class="thumb-chip" data-lb-pm="${idx}">
+          <img class="thumb-img" src="${a.dataUrl}" alt="${esc(a.name)}" />
+          <span class="ue-mono">${esc(a.name)}</span>
+          <button class="thumb-rm" data-rm-pm="${idx}" type="button">×</button>
+        </span>
+      `
+      )
+      .join("");
+    for (const rm of wrap.querySelectorAll("[data-rm-pm]")) {
+      rm.onclick = (e) => {
+        e.stopPropagation();
+        state.pmAttachments.splice(Number(rm.getAttribute("data-rm-pm")), 1);
+        renderPmComposerThumbs();
+      };
+    }
+    for (const ch of wrap.querySelectorAll("[data-lb-pm]")) {
+      ch.onclick = () => openLightbox(state.pmAttachments[Number(ch.getAttribute("data-lb-pm"))]);
+    }
+  }
+
+  function openForm(itemType = "feature") {
+    state.showForm = true;
+    state.formType = itemType;
+    state.formAttachments = [];
+    document.getElementById("f-title").value = "";
+    document.getElementById("f-desc").value = "";
+    document.getElementById("f-repro").value = "";
+    syncFormUI();
+    document.getElementById("item-form").classList.remove("hidden");
+    document.getElementById("f-title").focus();
+  }
+
+  function syncFormUI() {
+    const isBug = state.formType === "bug";
+    document.getElementById("item-form").classList.toggle("is-bug", isBug);
+    document.getElementById("ft-feature").classList.toggle("active", !isBug);
+    document.getElementById("ft-bug").classList.toggle("active", isBug);
+    document.getElementById("form-heading").textContent = isBug ? "新建 Bug 缺陷单" : "新建功能需求单";
+    document.getElementById("f-bug-extra").classList.toggle("hidden", !isBug);
+    document.getElementById("btn-submit-form").textContent = isBug ? "存入 Bug 缺陷单" : "存入需求池";
+    document.getElementById("btn-submit-form").className = isBug ? "ue-btn sm bug" : "ue-btn sm primary";
+    const grpSel = document.getElementById("f-group");
+    grpSel.innerHTML =
+      `<option value="">未分组</option>` +
+      state.groups
+        .map((g) => `<option value="${esc(g.name)}" ${(isBug && g.name.includes("Bug")) ? "selected" : ""}>${esc(g.name)}</option>`)
+        .join("");
+    renderFormThumbs();
+  }
+
+  function renderBoard() {
+    const openFeats = state.items.filter((x) => x.itemType === "feature" && (x.status === "backlog" || x.status === "ready")).length;
+    const openBugs = state.items.filter((x) => x.itemType === "bug" && (x.status === "backlog" || x.status === "ready")).length;
+    const inProg = state.items.filter((x) => x.status === "in_progress").length;
+
+    document.getElementById("dock-bug-cnt").textContent = openBugs > 0 ? `${openBugs} BUG` : `${state.items.length}`;
+    document.getElementById("dock-bug-cnt").className = `ue-chip sm ${openBugs > 0 ? "err" : "info"} ue-mono`;
+
+    // KPI tiles
+    document.getElementById("kpi-row").innerHTML = `
+      <button class="kpi-card ${state.typeFilter === "feature" ? "active" : ""}" data-kpi-type="feature" type="button">
+        <span class="kpi-lbl">待启动需求 (REQ)</span>
+        <span class="kpi-val ue-mono" style="color:var(--ue-chip-pre-fg);">${openFeats}</span>
+      </button>
+      <button class="kpi-card bug-kpi ${state.typeFilter === "bug" ? "active" : ""}" data-kpi-type="bug" type="button">
+        <span class="kpi-lbl">待修 BUG 缺陷</span>
+        <span class="kpi-val ue-mono" style="color:var(--ue-chip-err-fg);">${openBugs}</span>
+      </button>
+      <button class="kpi-card" data-kpi-type="inprog" type="button">
+        <span class="kpi-lbl">推进中</span>
+        <span class="kpi-val ue-mono" style="color:var(--ue-accent);">${inProg}</span>
+      </button>
+      <button class="kpi-card ${state.typeFilter === "all" ? "active" : ""}" data-kpi-type="all" type="button">
+        <span class="kpi-lbl">全部条目 (${state.groups.length} 分组)</span>
+        <span class="kpi-val ue-mono">${state.items.length}</span>
+      </button>
+    `;
+    for (const k of document.querySelectorAll("[data-kpi-type]")) {
+      k.onclick = () => {
+        const v = k.getAttribute("data-kpi-type");
+        if (v === "inprog") {
+          state.typeFilter = "all";
+          state.statusFilter = "all";
+        } else {
+          state.typeFilter = v;
+        }
+        renderBoard();
+      };
+    }
+
+    for (const b of document.querySelectorAll("[data-type-filter]")) {
+      b.classList.toggle("active", b.getAttribute("data-type-filter") === state.typeFilter);
+    }
+    for (const b of document.querySelectorAll("[data-st-filter]")) {
+      b.classList.toggle("active", b.getAttribute("data-st-filter") === state.statusFilter);
+    }
+
+    const q = state.query.trim().toLowerCase();
+    const filtered = state.items.filter((it) => {
+      if (state.typeFilter !== "all" && it.itemType !== state.typeFilter) return false;
+      if (state.statusFilter === "open" && it.status !== "backlog" && it.status !== "ready") return false;
+      if (q) {
+        const hay = `${it.id} ${it.title} ${it.description} ${it.reproSteps} ${it.groupName} ${(it.tags || []).join(" ")}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const byGroup = new Map();
+    const ungrouped = [];
+    for (const it of filtered) {
+      if (it.groupName) {
+        if (!byGroup.has(it.groupName)) byGroup.set(it.groupName, []);
+        byGroup.get(it.groupName).push(it);
+      } else {
+        ungrouped.push(it);
+      }
+    }
+
+    const sections = [];
+    for (const g of state.groups) {
+      const list = byGroup.get(g.name) || [];
+      if (!list.length && (state.typeFilter !== "all" || q)) continue;
+      sections.push({ meta: g, items: list, isUngrouped: false });
+    }
+    if (ungrouped.length) {
+      sections.push({
+        meta: { name: "__ungrouped__", displayName: "未分组条目", description: "可让右侧需求池助理一键帮忙归组", color: "#8E8A9C" },
+        items: ungrouped,
+        isUngrouped: true,
+      });
+    }
+
+    const prioCn = { urgent: "紧急", high: "高", normal: "中", low: "低" };
+    const prioTone = { urgent: "err", high: "warn", normal: "", low: "" };
+    const stCn = { backlog: "搁置待做", ready: "已细化可做", in_progress: "推进中", done: "已完成" };
+
+    const wrap = document.getElementById("groups-wrap");
+    if (!sections.length) {
+      wrap.innerHTML = `<div class="bl-card" style="color:var(--ue-text-muted);">当前筛选下暂无条目，可直接在右侧给需求池助理发消息添加。</div>`;
+      return;
+    }
+
+    wrap.innerHTML = sections
+      .map((sec) => {
+        const key = sec.meta.name;
+        const collapsed = state.collapsedGroups.has(key);
+        const bugCnt = sec.items.filter((x) => x.itemType === "bug").length;
+        const openCnt = sec.items.filter((x) => x.status === "backlog" || x.status === "ready").length;
+        const cardsHtml = sec.items
+          .map((it) => {
+            const isBug = it.itemType === "bug";
+            const accent = isBug ? "var(--ue-bug-accent)" : it.status === "in_progress" ? "var(--ue-accent)" : "#8B5CF6";
+            const thumbsHtml = (it.attachments || []).length
+              ? `<div class="thumb-strip">${it.attachments
+                  .map(
+                    (a, idx) => `
+                    <span class="thumb-chip" data-card-lb="${esc(it.id)}:${idx}" title="点击查看大图">
+                      <img class="thumb-img" src="${a.dataUrl}" alt="${esc(a.name)}" />
+                      <span class="ue-mono">${esc(a.name)}</span>
+                    </span>
+                  `
+                  )
+                  .join("")}</div>`
+              : "";
+            return `
+              <article class="bl-card ${isBug ? "is-bug" : ""} ${state.flashItemId === it.id ? "is-flash" : ""}" data-item-id="${esc(it.id)}" style="--card-accent:${accent};">
+                <div class="card-top">
+                  <div class="card-title">
+                    <span class="ue-chip sm ${isBug ? "err" : "pre"} ue-mono">${esc(it.id)}</span>
+                    <span>${esc(it.title)}</span>
+                  </div>
+                  <span class="ue-chip sm ${it.status === "in_progress" ? "info" : ""}">${esc(stCn[it.status] || it.status)}</span>
+                </div>
+                <div class="card-meta">
+                  <span class="ue-chip sm ${prioTone[it.priority] || ""}">优先级：${esc(prioCn[it.priority] || it.priority)}</span>
+                  ${it.projectName ? `<span class="ue-chip sm info">${esc(it.projectName)}</span>` : ""}
+                  ${(it.tags || []).map((t) => `<span class="ue-chip sm">${esc(t)}</span>`).join("")}
+                  <span class="ue-mono">${esc(it.updatedAt)}</span>
+                </div>
+                ${it.description ? `<div class="card-desc">${esc(it.description)}</div>` : ""}
+                ${
+                  it.reproSteps
+                    ? `<div class="repro-box"><div class="repro-lbl">复现步骤</div>${esc(it.reproSteps)}</div>`
+                    : ""
+                }
+                ${thumbsHtml}
+                <div class="card-controls">
+                  <button class="ue-btn sm ${isBug ? "bug" : "primary"}" data-dispatch-one="${esc(it.id)}" type="button">${isBug ? "派发排查修复 →" : "派发给管理员 →"}</button>
+                  <span style="font-size:10.5px;color:var(--ue-text-dim);margin-left:auto;">${isBug ? "附复现步骤与截图" : "带上下文派单"}</span>
+                </div>
+              </article>
+            `;
+          })
+          .join("");
+
+        return `
+          <section class="group-sec ${collapsed ? "is-collapsed" : ""}" style="--grp-accent:${sec.meta.color};">
+            <div class="group-head" data-toggle-grp="${esc(key)}">
+              <div class="group-left">
+                <span style="font-size:11px;color:var(--ue-text-muted);">${collapsed ? "▸" : "▾"}</span>
+                <span class="ue-dot" style="background:${sec.meta.color};"></span>
+                <span class="group-name">${esc(sec.isUngrouped ? sec.meta.displayName : key)}</span>
+                <span class="ue-chip sm ue-mono">${sec.items.length} 条</span>
+                ${bugCnt > 0 ? `<span class="ue-chip sm err">Bug ${bugCnt}</span>` : ""}
+                ${sec.meta.description ? `<span class="group-desc">${esc(sec.meta.description)}</span>` : ""}
+              </div>
+              <div class="group-actions">
+                ${
+                  !sec.isUngrouped && openCnt > 0
+                    ? `<button class="ue-btn sm ${bugCnt > 0 ? "bug" : "primary"}" data-dispatch-grp="${esc(key)}" type="button">整组派发 (${openCnt}) →</button>`
+                    : ""
+                }
+              </div>
+            </div>
+            ${collapsed ? "" : `<div class="group-body"><div class="card-grid">${cardsHtml}</div></div>`}
+          </section>
+        `;
+      })
+      .join("");
+
+    for (const h of wrap.querySelectorAll("[data-toggle-grp]")) {
+      h.onclick = (e) => {
+        if (e.target.closest("button")) return;
+        const k = h.getAttribute("data-toggle-grp");
+        if (state.collapsedGroups.has(k)) state.collapsedGroups.delete(k);
+        else state.collapsedGroups.add(k);
+        renderBoard();
+      };
+    }
+    for (const b of wrap.querySelectorAll("[data-dispatch-one]")) {
+      b.onclick = () => {
+        const id = b.getAttribute("data-dispatch-one");
+        const it = state.items.find((x) => x.id === id);
+        if (!it) return;
+        it.status = "in_progress";
+        showToast(
+          it.itemType === "bug"
+            ? `已派发 ${id} 给最高管理员（附复现步骤/截图 + 要求先复现定位根因与补回归测试）`
+            : `已将需求单 ${id} 派发给最高管理员推进`
+        );
+        renderBoard();
+      };
+    }
+    for (const b of wrap.querySelectorAll("[data-dispatch-grp]")) {
+      b.onclick = (e) => {
+        e.stopPropagation();
+        const g = b.getAttribute("data-dispatch-grp");
+        let cnt = 0;
+        for (const it of state.items) {
+          if (it.groupName === g && (it.status === "backlog" || it.status === "ready")) {
+            it.status = "in_progress";
+            cnt += 1;
+          }
+        }
+        showToast(`已将【${g}】下 ${cnt} 条待启动条目整组派发给最高管理员！`);
+        renderBoard();
+      };
+    }
+    for (const t of wrap.querySelectorAll("[data-card-lb]")) {
+      t.onclick = () => {
+        const [id, idx] = t.getAttribute("data-card-lb").split(":");
+        const it = state.items.find((x) => x.id === id);
+        if (it && it.attachments[Number(idx)]) openLightbox(it.attachments[Number(idx)]);
+      };
+    }
+  }
+
+  function renderPmChat() {
+    const list = document.getElementById("intake-messages");
+    list.innerHTML = state.pmMessages
+      .map((m, mi) => {
+        const isUser = m.role === "user";
+        const bodyHtml = esc(m.text)
+          .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+          .replace(/\n/g, "<br />");
+        const thumbs = (m.attachments || []).length
+          ? `<div class="thumb-strip">${m.attachments
+              .map(
+                (a, ai) => `
+                <span class="thumb-chip" data-pm-msg-lb="${mi}:${ai}">
+                  <img class="thumb-img" src="${a.dataUrl}" alt="${esc(a.name)}" />
+                  <span class="ue-mono">${esc(a.name)}</span>
+                </span>
+              `
+              )
+              .join("")}</div>`
+          : "";
+        const acts = (m.actions || []).length
+          ? `<div class="imsg-tools">${m.actions
+              .map(
+                (act) =>
+                  `<button class="jump-card-btn ${act.type === "bug" ? "bug" : ""}" data-jump-item="${esc(act.id)}" type="button">${esc(act.label)}</button>`
+              )
+              .join("")}</div>`
+          : "";
+        return `
+          <div class="imsg ${isUser ? "user" : "pm"}">
+            <div class="imsg-meta">
+              <strong>${isUser ? "维护者（你）" : "需求池助理"}</strong>
+              <span class="ue-mono">${esc(m.time)}</span>
+            </div>
+            <div>${bodyHtml}</div>
+            ${thumbs}
+            ${acts}
+          </div>
+        `;
+      })
+      .join("");
+    list.scrollTop = list.scrollHeight;
+
+    for (const btn of list.querySelectorAll("[data-jump-item]")) {
+      btn.onclick = () => highlightItem(btn.getAttribute("data-jump-item"));
+    }
+    for (const th of list.querySelectorAll("[data-pm-msg-lb]")) {
+      th.onclick = () => {
+        const [mi, ai] = th.getAttribute("data-pm-msg-lb").split(":");
+        const att = state.pmMessages[Number(mi)]?.attachments?.[Number(ai)];
+        if (att) openLightbox(att);
+      };
+    }
+  }
+
+  function sendToPmAssistant(rawText) {
+    const text = (rawText || "").trim();
+    if (!text && !state.pmAttachments.length) return;
+    const nowTime = new Date().toTimeString().slice(0, 5);
+    const attached = state.pmAttachments.slice();
+    state.pmAttachments = [];
+    renderPmComposerThumbs();
+
+    state.pmMessages.push({
+      role: "user",
+      time: nowTime,
+      text: text || "（附上了 Bug 截图，请帮忙整理记录）",
+      actions: [],
+      attachments: attached,
+    });
+
+    const low = text.toLowerCase();
+    // Simulate real MCP Backlog tool execution by the independent PM Assistant
+    if (low.includes("盘点") || low.includes("统计") || low.includes("多少")) {
+      const openBugs = state.items.filter((x) => x.itemType === "bug" && x.status !== "done");
+      const openReqs = state.items.filter((x) => x.itemType === "feature" && x.status !== "done");
+      state.pmMessages.push({
+        role: "pm",
+        time: nowTime,
+        text:
+          `当前需求池盘点结果：\n` +
+          `- **未修 Bug**：${openBugs.length} 条（${openBugs.map((x) => x.id).join("、") || "无"}）\n` +
+          `- **待启动需求**：${openReqs.length} 条（${openReqs.map((x) => x.id).join("、") || "无"}）\n` +
+          `需要我把哪一批整理好准备派发给最高管理员吗？`,
+        actions: openBugs.slice(0, 2).map((b) => ({ id: b.id, type: "bug", label: `查看 ${b.id} ↗` })),
+        attachments: [],
+      });
+    } else if (low.includes("归组") || low.includes("打组")) {
+      const ungrouped = state.items.filter((x) => !x.groupName);
+      const targetGrp = text.includes("Bug") || text.includes("bug") ? "待修 Bug 专项" : "编辑器体验升级";
+      for (const u of ungrouped) u.groupName = targetGrp;
+      renderBoard();
+      state.pmMessages.push({
+        role: "pm",
+        time: nowTime,
+        text: ungrouped.length
+          ? `已通过 \`manage_backlog_group\` 将 ${ungrouped.length} 条未分组条目（${ungrouped.map((x) => x.id).join("、")}）批量归入 **「${targetGrp}」** 组！左侧卡片墙已同步更新。`
+          : `当前所有条目都已归入对应分组，没有散落的未分组条目。`,
+        actions: ungrouped.slice(0, 2).map((u) => ({ id: u.id, type: u.itemType, label: `定位 ${u.id} ↗` })),
+        attachments: [],
+      });
+    } else {
+      const isBug = /bug|报错|崩溃|抖动|错位|闪烁|异常|失效|卡顿/i.test(text) || attached.length > 0;
+      const newId = isBug
+        ? `BUG-${String(state.nextBugSeq++).padStart(3, "0")}`
+        : `REQ-${String(state.nextReqSeq++).padStart(3, "0")}`;
+      const targetGrp = text.includes("编辑器体验升级")
+        ? "编辑器体验升级"
+        : isBug
+          ? "待修 Bug 专项"
+          : "编辑器体验升级";
+      const cleanTitle = text
+        .replace(/^(刚才测试发现|帮我记个|帮我记一个|以后想给|请帮我记录)/, "")
+        .replace(/，?(帮我)?记.*$/, "")
+        .trim()
+        .slice(0, 38) || (isBug ? "新上报缺陷待复现排查" : "新功能需求建议");
+      const newItem = {
+        id: newId,
+        itemType: isBug ? "bug" : "feature",
+        title: cleanTitle,
+        description: text,
+        reproSteps: isBug ? `1. 用户反馈场景：${cleanTitle}\n2. 期望表现：功能正常无异常\n3. 实际表现：已附上下文${attached.length ? `及 ${attached.length} 张截图` : ""}` : "",
+        priority: /紧急|严重|崩溃|高优/.test(text) ? "high" : "normal",
+        status: "ready",
+        groupName: targetGrp,
+        projectName: "AcmeStudio",
+        tags: isBug ? ["Bug", "待复现"] : ["产品规划"],
+        attachments: attached,
+        updatedAt: nowTime,
+      };
+      state.items.unshift(newItem);
+      state.typeFilter = "all";
+      renderBoard();
+      highlightItem(newId);
+      state.pmMessages.push({
+        role: "pm",
+        time: nowTime,
+        text: isBug
+          ? `已为你创建 Bug 缺陷单 **${newId}**（含结构化复现模板${attached.length ? `与 ${attached.length} 张截图` : ""}）并归入 **「${targetGrp}」**，未打断最高管理员。\n\n如还需补充报错堆栈，直接继续发给我就行！`
+          : `已为你记录功能需求单 **${newId}** 并归入 **「${targetGrp}」**，左侧卡片墙已自动亮出！`,
+        actions: [{ id: newId, type: newItem.itemType, label: `定位到 ${newId} ↗` }],
+        attachments: [],
+      });
+    }
+    renderPmChat();
+  }
+
+  function syncLayout() {
+    document.getElementById("intake-pane").classList.toggle("hidden", !state.showPmPane);
+    document.getElementById("btn-toggle-pm").classList.toggle("active", state.showPmPane);
+    document.getElementById("layout-split").classList.toggle("active", state.showPmPane);
+    document.getElementById("layout-board").classList.toggle("active", !state.showPmPane);
+  }
+
+  // Bind UI events
+  document.getElementById("layout-split").onclick = () => { state.showPmPane = true; syncLayout(); };
+  document.getElementById("layout-board").onclick = () => { state.showPmPane = false; syncLayout(); };
+  document.getElementById("btn-toggle-pm").onclick = () => { state.showPmPane = !state.showPmPane; syncLayout(); };
+  document.getElementById("btn-hide-pm").onclick = () => { state.showPmPane = false; syncLayout(); };
+
+  const setTheme = (t) => {
+    state.theme = t;
+    document.documentElement.dataset.theme = t;
+    document.getElementById("theme-dark").classList.toggle("active", t === "dark");
+    document.getElementById("theme-light").classList.toggle("active", t === "light");
+  };
+  document.getElementById("theme-dark").onclick = () => setTheme("dark");
+  document.getElementById("theme-light").onclick = () => setTheme("light");
+
+  for (const b of document.querySelectorAll("[data-type-filter]")) {
+    b.onclick = () => { state.typeFilter = b.getAttribute("data-type-filter"); renderBoard(); };
+  }
+  for (const b of document.querySelectorAll("[data-st-filter]")) {
+    b.onclick = () => { state.statusFilter = b.getAttribute("data-st-filter"); renderBoard(); };
+  }
+  document.getElementById("bl-search").oninput = (e) => { state.query = e.target.value; renderBoard(); };
+
+  document.getElementById("btn-new-feat").onclick = () => openForm("feature");
+  document.getElementById("btn-new-bug").onclick = () => openForm("bug");
+  document.getElementById("ft-feature").onclick = () => { state.formType = "feature"; syncFormUI(); };
+  document.getElementById("ft-bug").onclick = () => { state.formType = "bug"; syncFormUI(); };
+  document.getElementById("btn-close-form").onclick = () => document.getElementById("item-form").classList.add("hidden");
+  document.getElementById("btn-cancel-form").onclick = () => document.getElementById("item-form").classList.add("hidden");
+  document.getElementById("btn-fill-bug-tpl").onclick = () => {
+    document.getElementById("f-repro").value = "1. 操作路径：\n2. 期望表现：\n3. 实际报错/现象：";
+    document.getElementById("f-repro").focus();
+  };
+  document.getElementById("item-form").addEventListener("paste", (ev) => {
+    if (state.formType === "bug") handlePasteImage(ev, state.formAttachments, renderFormThumbs);
+  });
+  document.getElementById("f-file-input").onchange = (e) => handleFileInput(e.target, state.formAttachments, renderFormThumbs);
+  document.getElementById("btn-demo-paste-form").onclick = () => {
+    state.formAttachments.push({ ...DEMO_SHOT_2, name: `clip-${Date.now().toString().slice(-4)}.png` });
+    renderFormThumbs();
+    showToast("已模拟 Cmd/Ctrl+V 粘贴截图到 Bug 表单");
+  };
+  document.getElementById("item-form").onsubmit = (e) => {
+    e.preventDefault();
+    const title = document.getElementById("f-title").value.trim();
+    if (!title) return;
+    const isBug = state.formType === "bug";
+    const id = isBug
+      ? `BUG-${String(state.nextBugSeq++).padStart(3, "0")}`
+      : `REQ-${String(state.nextReqSeq++).padStart(3, "0")}`;
+    state.items.unshift({
+      id,
+      itemType: state.formType,
+      title,
+      description: document.getElementById("f-desc").value.trim(),
+      reproSteps: isBug ? document.getElementById("f-repro").value.trim() : "",
+      priority: document.getElementById("f-prio").value,
+      status: "ready",
+      groupName: document.getElementById("f-group").value,
+      projectName: "AcmeStudio",
+      tags: isBug ? ["Bug"] : ["新需求"],
+      attachments: state.formAttachments.slice(),
+      updatedAt: "刚刚",
+    });
+    document.getElementById("item-form").classList.add("hidden");
+    state.typeFilter = "all";
+    renderBoard();
+    highlightItem(id);
+    showToast(`已存入${isBug ? " Bug 缺陷单 " : "需求单 "}${id}`);
+  };
+
+  // PM Assistant composer events
+  const pmInput = document.getElementById("pm-input");
+  document.getElementById("pm-composer-well").addEventListener("paste", (ev) => {
+    handlePasteImage(ev, state.pmAttachments, renderPmComposerThumbs);
+  });
+  document.getElementById("pm-file-input").onchange = (e) => handleFileInput(e.target, state.pmAttachments, renderPmComposerThumbs);
+  document.getElementById("btn-demo-paste-pm").onclick = () => {
+    state.pmAttachments.push({ ...DEMO_SHOT_1, name: `chat-shot-${Date.now().toString().slice(-4)}.png` });
+    renderPmComposerThumbs();
+    showToast("已模拟粘贴截图到助理输入框，可直接发送");
+  };
+  document.getElementById("btn-send-pm").onclick = () => {
+    const val = pmInput.value;
+    pmInput.value = "";
+    sendToPmAssistant(val);
+  };
+  pmInput.onkeydown = (ev) => {
+    if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
+      ev.preventDefault();
+      document.getElementById("btn-send-pm").click();
+    }
+  };
+  for (const q of document.querySelectorAll("[data-quick]")) {
+    q.onclick = () => sendToPmAssistant(q.getAttribute("data-quick"));
+  }
+  document.getElementById("pm-model-sel").onchange = (e) => {
+    const label = e.target.options[e.target.selectedIndex].text;
+    showToast(`已为需求池助理切换独立模型：${label}（不影响总控）`);
+  };
+  document.getElementById("btn-new-pm-chat").onclick = () => {
+    state.pmMessages = [
+      {
+        role: "pm",
+        time: "刚刚",
+        text: "已开启全新的需求池助理会话（历史需求单与 Bug 全部保留，最高管理员不受影响）。请直接告诉我需要记录什么？",
+        actions: [],
+        attachments: [],
+      },
+    ];
+    renderPmChat();
+    showToast("已开启全新需求池助理对话");
+  };
+
+  document.getElementById("lb-close").onclick = () => document.getElementById("lightbox").classList.add("hidden");
+  document.getElementById("lightbox").onclick = (e) => {
+    if (e.target.id === "lightbox") document.getElementById("lightbox").classList.add("hidden");
+  };
+
+  syncLayout();
+  renderBoard();
+  renderPmChat();
+})();
+  </script>
+</body>
+</html>

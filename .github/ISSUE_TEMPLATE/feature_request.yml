@@ -1,0 +1,19 @@
+name: 功能建议 / Feature Request
+description: 为 Antigravity Agent Team（AI 团队）提出新能力或体验改进想法
+title: "[Feat]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 使用场景与痛点
+      description: 描述你当前遇到的不便或希望解决的问题。
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望方案（可选）
+      description: 你理想中的交互方式、命令或配置行为是什么？
+    validations:
+      required: false

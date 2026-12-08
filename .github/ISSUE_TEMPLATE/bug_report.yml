@@ -1,0 +1,44 @@
+name: Bug 反馈 / Bug Report
+description: 向 Antigravity Agent Team（AI 团队）反馈插件缺陷或异常行为
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！请尽量补充复现步骤与截图，帮助我们快速定位问题。
+  - type: textarea
+    id: summary
+    attributes:
+      label: 问题现象
+      description: 简述你遇到的异常表现，以及原本期望的行为。
+      placeholder: 例如：员工后台运行耗时命令时，控制台左侧状态被显示为「待机」而不是「工作中」。
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: 复现步骤
+      description: 请按顺序列出可稳定复现该问题的操作步骤。
+      value: |
+        1. 打开「AI 团队」控制台并进入……
+        2. 点击 / 执行……
+        3. 观察到……
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 插件版本与系统环境
+      description: 可在 plugin.json 或控制台左上角查看版本号。
+      placeholder: 例如：agent-team v1.2.0 / macOS 15 / Antigravity 2.0
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 截图、日志或补充上下文（可选）
+      description: 可直接粘贴截图（Ctrl/Cmd+V）或附上相关控制台/桥接报错信息。
+      placeholder: 在此粘贴截图或终端日志…
+    validations:
+      required: false
