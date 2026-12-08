@@ -1,0 +1,1713 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>实时轨迹重构交互原型 · Antigravity Agent Team</title>
+  <meta name="description" content="Antigravity Agent Team (AI 团队) 新版「实时轨迹」面板交互设计原型：执行概览、任务步骤进度、语义分色时间轴、重名文件消歧预览与命令汇总，支持一键对比旧版与深浅主题。" />
+  <style>
+/* ============================================================================
+   Antigravity Agent Team Design System (1:1 Aligned with ui/app.html)
+   ============================================================================ */
+:root,
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --ue-chrome: #19171B;
+  --ue-canvas: #121116;
+  --ue-stream: #1B191F;
+  --ue-panel: #201E24;
+  --ue-card: #25232A;
+  --ue-header: #2B2831;
+  --ue-inset: #17151A;
+  --ue-control: #3D3946;
+  --ue-hover: #35313D;
+  --ue-border: #4E4959;
+  --ue-ctrl-border: #413D4A;
+  --ue-subtle: #33303A;
+  --ue-divider: #141217;
+  --ue-scrollbar: #696671;
+
+  --ue-text: #ECECEC;
+  --ue-text-sec: #B8B5C2;
+  --ue-text-muted: #8E8A9C;
+  --ue-text-dim: #797587;
+
+  --ue-accent: #339CFF;
+  --ue-action: #1A73D2;
+  --ue-action-hover: #2282E6;
+  --ue-sel-tint: rgba(51, 156, 255, 0.14);
+  --ue-sel-tint-hover: rgba(51, 156, 255, 0.22);
+  --ue-sel-border: rgba(51, 156, 255, 0.38);
+  --ue-aura: linear-gradient(90deg, #67E8F9 0%, #339CFF 52%, #8B5CF6 100%);
+
+  --ue-chip-info-bg: #16324A;
+  --ue-chip-info-fg: #7CCBFF;
+  --ue-chip-info-border: #25598A;
+
+  --ue-chip-ok-bg: #14352B;
+  --ue-chip-ok-fg: #67DEA9;
+  --ue-chip-ok-border: #1E5B46;
+
+  --ue-chip-warn-bg: #3B2E19;
+  --ue-chip-warn-fg: #F3C66F;
+  --ue-chip-warn-border: #6B4F22;
+
+  --ue-chip-err-bg: #421E22;
+  --ue-chip-err-fg: #FF8A84;
+  --ue-chip-err-border: #7A2F35;
+
+  --ue-chip-pre-bg: #2C2246;
+  --ue-chip-pre-fg: #C4B5FD;
+  --ue-chip-pre-border: #513E82;
+
+  --ue-chip-neu-bg: #2B2832;
+  --ue-chip-neu-fg: #C8C5D0;
+  --ue-chip-neu-border: #464252;
+
+  --ue-code-bg: #141218;
+  --ue-tl-line: #34313D;
+  --ue-tl-edit: #339CFF;
+  --ue-tl-cmd: #34D399;
+  --ue-tl-swarm: #A78BFA;
+  --ue-tl-read: #797587;
+  --ue-tl-reply: #F59E0B;
+}
+
+html[data-theme="light"] {
+  color-scheme: light;
+  --ue-chrome: #ECEEF5;
+  --ue-canvas: #E2E5EE;
+  --ue-stream: #F2F4F9;
+  --ue-panel: #F6F7FB;
+  --ue-card: #FFFFFF;
+  --ue-header: #F9FAFD;
+  --ue-inset: #F4F6FA;
+  --ue-control: #E6E8F0;
+  --ue-hover: #EDF0F7;
+  --ue-border: #C8CCD9;
+  --ue-ctrl-border: #D6D9E4;
+  --ue-subtle: #E2E5EE;
+  --ue-divider: #DCDFE9;
+  --ue-scrollbar: #B5B9C9;
+
+  --ue-text: #18161E;
+  --ue-text-sec: #474456;
+  --ue-text-muted: #666276;
+  --ue-text-dim: #8D899C;
+
+  --ue-accent: #1A70CC;
+  --ue-action: #1A70CC;
+  --ue-action-hover: #155EB0;
+  --ue-sel-tint: rgba(26, 112, 204, 0.10);
+  --ue-sel-tint-hover: rgba(26, 112, 204, 0.16);
+  --ue-sel-border: rgba(26, 112, 204, 0.32);
+  --ue-aura: linear-gradient(90deg, #0EA5E9 0%, #2563EB 52%, #7C3AED 100%);
+
+  --ue-chip-info-bg: #E5F2FF;
+  --ue-chip-info-fg: #0E5AA7;
+  --ue-chip-info-border: #B8DBFF;
+
+  --ue-chip-ok-bg: #E3F7EE;
+  --ue-chip-ok-fg: #0D6A46;
+  --ue-chip-ok-border: #B0E5CE;
+
+  --ue-chip-warn-bg: #FEF3DD;
+  --ue-chip-warn-fg: #8A5300;
+  --ue-chip-warn-border: #F3D393;
+
+  --ue-chip-err-bg: #FDE8E8;
+  --ue-chip-err-fg: #B4232A;
+  --ue-chip-err-border: #F6B8B8;
+
+  --ue-chip-pre-bg: #EFEAFF;
+  --ue-chip-pre-fg: #5B34B5;
+  --ue-chip-pre-border: #CFC0FA;
+
+  --ue-chip-neu-bg: #EAEBF2;
+  --ue-chip-neu-fg: #474456;
+  --ue-chip-neu-border: #D2D5E0;
+
+  --ue-code-bg: #F5F6FA;
+  --ue-tl-line: #D7DAE5;
+  --ue-tl-edit: #1A70CC;
+  --ue-tl-cmd: #0D9468;
+  --ue-tl-swarm: #7C3AED;
+  --ue-tl-read: #918DA0;
+  --ue-tl-reply: #B45309;
+}
+
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--ue-canvas);
+  color: var(--ue-text);
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", sans-serif;
+  font-size: 12.5px;
+  line-height: 1.48;
+  -webkit-font-smoothing: antialiased;
+}
+button, input, select { font: inherit; color: inherit; }
+.ue-mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }
+.hidden { display: none !important; }
+
+/* ---- Scrollbars ---- */
+.ue-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
+.ue-scroll::-webkit-scrollbar-track { background: transparent; }
+.ue-scroll::-webkit-scrollbar-thumb { background: var(--ue-scrollbar); border-radius: 3px; opacity: 0.6; }
+
+/* ---- Prototype Control Bar ---- */
+.proto-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+}
+.proto-bar {
+  flex: 0 0 auto;
+  min-height: 38px;
+  padding: 6px 14px;
+  background: var(--ue-chrome);
+  border-bottom: 1px solid var(--ue-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.proto-left {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+.proto-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--ue-sel-tint);
+  border: 1px solid var(--ue-sel-border);
+  color: var(--ue-accent);
+  font-size: 11px;
+  font-weight: 650;
+}
+.proto-hint {
+  font-size: 11.5px;
+  color: var(--ue-text-muted);
+}
+.proto-right {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.seg-group {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--ue-ctrl-border);
+  border-radius: 5px;
+  overflow: hidden;
+  background: var(--ue-inset);
+}
+.seg-btn {
+  border: none;
+  background: transparent;
+  color: var(--ue-text-muted);
+  padding: 4px 10px;
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 100ms ease, color 100ms ease;
+}
+.seg-btn:hover { background: var(--ue-hover); color: var(--ue-text); }
+.seg-btn.active { background: var(--ue-sel-tint); color: var(--ue-accent); font-weight: 600; }
+.seg-btn.warn.active { background: var(--ue-chip-warn-bg); color: var(--ue-chip-warn-fg); }
+
+.proto-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border-radius: 5px;
+  border: 1px solid var(--ue-ctrl-border);
+  background: var(--ue-card);
+  color: var(--ue-text-sec);
+  text-decoration: none;
+  font-size: 11px;
+}
+.proto-link:hover { border-color: var(--ue-accent); color: var(--ue-accent); }
+
+/* ---- Simulated Console Frame ---- */
+.console-frame {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--ue-panel);
+}
+.top-dock {
+  flex: 0 0 38px;
+  background: var(--ue-chrome);
+  border-bottom: 1px solid var(--ue-divider);
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.dock-left { display: flex; align-items: center; gap: 14px; }
+.brand { display: inline-flex; align-items: center; gap: 7px; font-weight: 650; font-size: 12.5px; color: var(--ue-text); }
+.brand-icon {
+  width: 20px; height: 20px; border-radius: 5px;
+  background: var(--ue-sel-tint); border: 1px solid var(--ue-sel-border);
+  display: inline-flex; align-items: center; justify-content: center; color: var(--ue-accent);
+}
+.dock-tabs { display: flex; align-items: center; gap: 3px; }
+.dock-tab {
+  height: 38px; padding: 0 10px; border: none; background: transparent;
+  color: var(--ue-text-muted); font-size: 12px; display: inline-flex; align-items: center; gap: 6px;
+  border-bottom: 2px solid transparent; cursor: default;
+}
+.dock-tab.active { color: var(--ue-text); font-weight: 600; border-bottom-color: var(--ue-accent); }
+.dock-right { display: flex; align-items: center; gap: 7px; }
+
+/* ---- Chips & Buttons ---- */
+.ue-chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: 500;
+  border: 1px solid var(--ue-chip-neu-border); background: var(--ue-chip-neu-bg); color: var(--ue-chip-neu-fg);
+  white-space: nowrap;
+}
+.ue-chip.sm { padding: 1px 6px; font-size: 10.5px; }
+.ue-chip.info { background: var(--ue-chip-info-bg); color: var(--ue-chip-info-fg); border-color: var(--ue-chip-info-border); }
+.ue-chip.ok { background: var(--ue-chip-ok-bg); color: var(--ue-chip-ok-fg); border-color: var(--ue-chip-ok-border); }
+.ue-chip.warn { background: var(--ue-chip-warn-bg); color: var(--ue-chip-warn-fg); border-color: var(--ue-chip-warn-border); }
+.ue-chip.pre { background: var(--ue-chip-pre-bg); color: var(--ue-chip-pre-fg); border-color: var(--ue-chip-pre-border); }
+.ue-chip.err { background: var(--ue-chip-err-bg); color: var(--ue-chip-err-fg); border-color: var(--ue-chip-err-border); }
+
+.ue-dot {
+  width: 6px; height: 6px; border-radius: 50%; background: currentColor; display: inline-block; flex: 0 0 6px;
+}
+.ue-dot.pulse { animation: uePulse 1.6s ease-in-out infinite; }
+@keyframes uePulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.4; transform: scale(0.82); } }
+
+.ue-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  height: 26px; padding: 0 10px; border-radius: 4px;
+  border: 1px solid var(--ue-ctrl-border); background: var(--ue-control); color: var(--ue-text);
+  font-size: 11.5px; font-weight: 500; cursor: pointer; white-space: nowrap;
+  transition: background 100ms ease, border-color 100ms ease, color 100ms ease;
+}
+.ue-btn:hover { background: var(--ue-hover); border-color: var(--ue-border); }
+.ue-btn.sm { height: 22px; padding: 0 8px; font-size: 11px; }
+.ue-btn.subtle { background: var(--ue-inset); }
+.ue-btn.active { background: var(--ue-sel-tint); border-color: var(--ue-sel-border); color: var(--ue-accent); }
+.ue-btn.ghost { background: transparent; border-color: transparent; color: var(--ue-text-muted); }
+.ue-btn.ghost:hover { background: var(--ue-hover); color: var(--ue-text); }
+
+/* ---- Main Split: Sidebar + Employee Detail ---- */
+.workspace-split {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+}
+.roster-col {
+  width: 244px;
+  flex: 0 0 244px;
+  background: var(--ue-panel);
+  border-right: 1px solid var(--ue-divider);
+  display: flex;
+  flex-direction: column;
+  padding: 10px 8px;
+  gap: 8px;
+  overflow-y: auto;
+}
+.roster-sec {
+  font-size: 10.5px;
+  color: var(--ue-text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 6px 2px;
+}
+.roster-item {
+  width: 100%;
+  text-align: left;
+  padding: 8px 9px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+}
+.roster-item:hover { background: var(--ue-hover); }
+.roster-item.active { background: var(--ue-sel-tint); border-color: var(--ue-sel-border); }
+.mono-avatar {
+  width: 26px; height: 26px; border-radius: 5px;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 10.5px; font-weight: 700; flex: 0 0 26px; border: 1px solid;
+}
+.roster-meta { min-width: 0; flex: 1; }
+.roster-name-row { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+.roster-name { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.roster-sub { font-size: 11px; color: var(--ue-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+
+/* ---- Chat & Live Trace Column ---- */
+.main-col {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--ue-stream);
+}
+.chat-head {
+  flex: 0 0 auto;
+  padding: 10px 16px;
+  background: var(--ue-header);
+  border-bottom: 1px solid var(--ue-divider);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.chat-head-left { min-width: 0; }
+.chat-title-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.chat-title { font-size: 13.5px; font-weight: 650; }
+.chat-sub { font-size: 11.5px; color: var(--ue-text-muted); margin-top: 2px; }
+.chat-head-right { display: flex; align-items: center; gap: 6px; }
+
+/* ============================================================================
+   NEW REDESIGNED LIVE TRACE DRAWER (Readable Semantic Progress Panel)
+   ============================================================================ */
+.trace-drawer {
+  flex: 0 1 auto;
+  max-height: 70vh;
+  background: var(--ue-panel);
+  border-bottom: 1px solid var(--ue-border);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* 1. Top Focus & Progress Hero Banner */
+.trace-overview {
+  position: relative;
+  flex: 0 0 auto;
+  padding: 11px 16px 10px;
+  background: var(--ue-card);
+  border-bottom: 1px solid var(--ue-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.trace-overview.is-running::before {
+  content: "";
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  height: 2px;
+  background: var(--ue-aura);
+  background-size: 200% 100%;
+  animation: auraSlide 2.6s linear infinite;
+}
+@keyframes auraSlide { 0% { background-position: 0% 50%; } 100% { background-position: 200% 50%; } }
+
+.trace-ov-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.trace-focus-block {
+  min-width: 0;
+  flex: 1 1 320px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.trace-focus-label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  color: var(--ue-text-muted);
+}
+.trace-focus-title {
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--ue-text);
+  line-height: 1.38;
+}
+.trace-ov-right {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.trace-stat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 5px;
+  background: var(--ue-inset);
+  border: 1px solid var(--ue-subtle);
+  font-size: 11px;
+  color: var(--ue-text-sec);
+}
+.trace-stat-pill strong { color: var(--ue-text); font-weight: 650; }
+
+/* Steps Checklist Strip */
+.trace-steps-box {
+  background: var(--ue-inset);
+  border: 1px solid var(--ue-subtle);
+  border-radius: 6px;
+  padding: 7px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.trace-steps-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  user-select: none;
+}
+.trace-steps-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+.trace-progress-track {
+  width: 72px;
+  height: 5px;
+  border-radius: 99px;
+  background: var(--ue-subtle);
+  overflow: hidden;
+  flex: 0 0 72px;
+}
+.trace-progress-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: var(--ue-tl-cmd);
+  transition: width 220ms ease;
+}
+.trace-steps-cur {
+  font-size: 11.5px;
+  color: var(--ue-text-sec);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.trace-steps-cur strong { color: var(--ue-accent); font-weight: 600; }
+
+.trace-steps-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 4px 12px;
+  padding-top: 5px;
+  border-top: 1px solid var(--ue-subtle);
+}
+.trace-step-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--ue-text-sec);
+  padding: 2px 0;
+}
+.trace-step-row.is-done { color: var(--ue-text-muted); }
+.trace-step-row.is-active { color: var(--ue-text); font-weight: 600; }
+.step-icon {
+  width: 15px; height: 15px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 9.5px; flex: 0 0 15px;
+}
+.step-icon.done { background: var(--ue-chip-ok-bg); color: var(--ue-chip-ok-fg); border: 1px solid var(--ue-chip-ok-border); }
+.step-icon.active { background: var(--ue-chip-info-bg); color: var(--ue-chip-info-fg); border: 1px solid var(--ue-chip-info-border); }
+.step-icon.pending { background: var(--ue-card); color: var(--ue-text-dim); border: 1px solid var(--ue-subtle); }
+
+/* 2. View Switcher Sub-toolbar */
+.trace-subbar {
+  flex: 0 0 auto;
+  padding: 6px 16px;
+  background: var(--ue-panel);
+  border-bottom: 1px solid var(--ue-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.trace-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.trace-tab {
+  height: 25px;
+  padding: 0 10px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ue-text-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.trace-tab:hover { background: var(--ue-hover); color: var(--ue-text); }
+.trace-tab.active {
+  background: var(--ue-sel-tint);
+  border-color: var(--ue-sel-border);
+  color: var(--ue-accent);
+  font-weight: 600;
+}
+.trace-tab-cnt {
+  font-size: 10px;
+  padding: 0 5px;
+  border-radius: 99px;
+  background: var(--ue-inset);
+  color: var(--ue-text-muted);
+}
+.trace-tab.active .trace-tab-cnt {
+  background: rgba(51, 156, 255, 0.22);
+  color: var(--ue-accent);
+}
+.trace-tools-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.trace-toggle-lbl {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--ue-text-muted);
+  cursor: pointer;
+  user-select: none;
+}
+.trace-toggle-lbl input { accent-color: var(--ue-accent); cursor: pointer; margin: 0; }
+
+/* 3. Scrollable Body */
+.trace-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 16px 14px;
+}
+
+/* ---- Semantic Timeline View ---- */
+.tl-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-left: 18px;
+}
+.tl-wrap::before {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 10px;
+  bottom: 10px;
+  width: 2px;
+  background: var(--ue-tl-line);
+  border-radius: 2px;
+}
+.tl-node {
+  position: relative;
+}
+.tl-dot {
+  position: absolute;
+  left: -17px;
+  top: 11px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--ue-tl-read);
+  border: 2px solid var(--ue-panel);
+  z-index: 2;
+}
+.tl-node.cat-edit .tl-dot { background: var(--ue-tl-edit); }
+.tl-node.cat-cmd .tl-dot { background: var(--ue-tl-cmd); }
+.tl-node.cat-swarm .tl-dot { background: var(--ue-tl-swarm); }
+.tl-node.cat-reply .tl-dot { background: var(--ue-tl-reply); }
+.tl-node.is-latest .tl-dot { box-shadow: 0 0 0 3px var(--ue-sel-tint); }
+
+.tl-card {
+  background: var(--ue-card);
+  border: 1px solid var(--ue-subtle);
+  border-left: 3px solid var(--ue-tl-read);
+  border-radius: 6px;
+  padding: 9px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.tl-node.cat-edit .tl-card { border-left-color: var(--ue-tl-edit); }
+.tl-node.cat-cmd .tl-card { border-left-color: var(--ue-tl-cmd); }
+.tl-node.cat-swarm .tl-card { border-left-color: var(--ue-tl-swarm); }
+.tl-node.cat-reply .tl-card { border-left-color: var(--ue-tl-reply); }
+
+.tl-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.tl-head-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.tl-headline {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ue-text);
+}
+.tl-head-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 10.5px;
+  color: var(--ue-text-dim);
+}
+.tl-think-toggle {
+  border: 1px solid var(--ue-subtle);
+  background: var(--ue-inset);
+  color: var(--ue-text-muted);
+  border-radius: 4px;
+  padding: 1px 6px;
+  font-size: 10px;
+  cursor: pointer;
+}
+.tl-think-toggle:hover { color: var(--ue-text); border-color: var(--ue-border); }
+
+/* Clickable Disambiguated File Pills */
+.tl-files-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.tl-file-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--ue-ctrl-border);
+  background: var(--ue-inset);
+  color: var(--ue-text);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: background 100ms ease, border-color 100ms ease, color 100ms ease;
+}
+.tl-file-btn:hover {
+  background: var(--ue-sel-tint);
+  border-color: var(--ue-sel-border);
+  color: var(--ue-accent);
+}
+.tl-file-dir {
+  color: var(--ue-text-muted);
+  font-size: 10.5px;
+}
+.tl-file-btn:hover .tl-file-dir { color: var(--ue-accent); opacity: 0.8; }
+.tl-file-op {
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--ue-chip-info-bg);
+  color: var(--ue-chip-info-fg);
+}
+.tl-file-op.new {
+  background: var(--ue-chip-ok-bg);
+  color: var(--ue-chip-ok-fg);
+}
+
+/* Command Box */
+.tl-cmd-box {
+  background: var(--ue-code-bg);
+  border: 1px solid var(--ue-subtle);
+  border-radius: 5px;
+  padding: 6px 9px;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: var(--ue-text-sec);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  overflow-x: auto;
+}
+.tl-cmd-prompt { color: var(--ue-tl-cmd); user-select: none; margin-right: 6px; }
+
+/* Swarm / Reply Message Preview */
+.tl-msg-preview {
+  font-size: 12px;
+  color: var(--ue-text-sec);
+  line-height: 1.5;
+  padding: 6px 9px;
+  border-radius: 5px;
+  background: var(--ue-inset);
+  border: 1px solid var(--ue-subtle);
+}
+
+/* Collapsible Read-Only Burst */
+.tl-read-burst {
+  background: var(--ue-inset);
+  border: 1px dashed var(--ue-subtle);
+  border-radius: 6px;
+  padding: 6px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tl-read-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 11.5px;
+  color: var(--ue-text-muted);
+}
+.tl-read-head:hover { color: var(--ue-text); }
+
+/* Optional Thinking Drawer inside Card */
+.tl-thinking {
+  font-size: 11px;
+  color: var(--ue-text-muted);
+  background: var(--ue-inset);
+  border: 1px solid var(--ue-subtle);
+  border-radius: 4px;
+  padding: 6px 8px;
+  line-height: 1.5;
+}
+
+/* ---- Touched Files Summary Table View ---- */
+.files-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 7px;
+}
+.file-summary-card {
+  background: var(--ue-card);
+  border: 1px solid var(--ue-subtle);
+  border-radius: 6px;
+  padding: 8px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  transition: border-color 100ms ease, background 100ms ease;
+}
+.file-summary-card:hover {
+  border-color: var(--ue-sel-border);
+  background: var(--ue-hover);
+}
+.fsc-left { min-width: 0; flex: 1; }
+.fsc-name { font-size: 12px; font-weight: 600; color: var(--ue-text); display: flex; align-items: center; gap: 6px; }
+.fsc-path { font-size: 10.5px; color: var(--ue-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+.fsc-right { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+
+/* ---- Commands Summary View ---- */
+.cmds-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.cmd-card {
+  background: var(--ue-card);
+  border: 1px solid var(--ue-subtle);
+  border-left: 3px solid var(--ue-tl-cmd);
+  border-radius: 6px;
+  padding: 8px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.cmd-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.cmd-card-title { font-size: 12px; font-weight: 600; color: var(--ue-text); }
+
+/* ---- Legacy (Before) View for Side-by-Side Comparison ---- */
+.legacy-item {
+  background: var(--ue-card);
+  border: 1px solid var(--ue-subtle);
+  border-radius: 5px;
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.legacy-meta { display: flex; justify-content: space-between; font-size: 11px; color: var(--ue-text-muted); }
+.legacy-pills { display: flex; flex-wrap: wrap; gap: 4px; }
+.legacy-pill {
+  padding: 2px 6px; border-radius: 3px; background: var(--ue-inset);
+  border: 1px solid var(--ue-subtle); font-family: ui-monospace, Menlo, monospace; font-size: 11px; color: var(--ue-text-sec);
+}
+.legacy-think {
+  font-size: 11px; color: var(--ue-text-dim); font-style: italic;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+/* ---- Built-in Quick Code Preview Drawer (Right overlay / Bottom dock) ---- */
+.file-preview-bar {
+  flex: 0 0 auto;
+  background: var(--ue-card);
+  border-bottom: 1px solid var(--ue-sel-border);
+  max-height: 210px;
+  display: flex;
+  flex-direction: column;
+}
+.fp-head {
+  padding: 7px 14px;
+  background: var(--ue-header);
+  border-bottom: 1px solid var(--ue-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.fp-body {
+  padding: 8px 14px;
+  overflow-y: auto;
+  background: var(--ue-code-bg);
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+.fp-row { display: flex; gap: 12px; padding: 0 4px; border-radius: 3px; }
+.fp-row.hl { background: var(--ue-sel-tint); }
+.fp-ln { width: 28px; text-align: right; color: var(--ue-text-dim); user-select: none; flex: 0 0 28px; }
+
+/* ---- Underlying Chat Messages Context ---- */
+.chat-stream-bg {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.msg-card {
+  background: var(--ue-card);
+  border: 1px solid var(--ue-subtle);
+  border-radius: 7px;
+  padding: 11px 14px;
+  max-width: 780px;
+}
+.msg-meta { font-size: 11px; color: var(--ue-text-muted); margin-bottom: 6px; display: flex; gap: 8px; }
+.msg-body { font-size: 12.5px; color: var(--ue-text-sec); line-height: 1.6; }
+.msg-body code {
+  font-family: ui-monospace, Menlo, monospace; font-size: 11.5px;
+  padding: 1px 4px; border-radius: 3px; background: var(--ue-code-bg); border: 1px solid var(--ue-subtle);
+}
+
+/* Toast */
+.proto-toast {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  padding: 7px 12px;
+  border-radius: 6px;
+  background: var(--ue-card);
+  border: 1px solid var(--ue-sel-border);
+  color: var(--ue-text);
+  font-size: 12px;
+  z-index: 99;
+}
+  </style>
+</head>
+<body>
+  <div class="proto-shell">
+    <!-- Top Prototype Control Bar -->
+    <div class="proto-bar">
+      <div class="proto-left">
+        <span class="proto-badge">✨ 实时轨迹重构原型 · v1.2 设计稿</span>
+        <span class="proto-hint">点击任意文件胶囊可打开预览抽屉 · 支持切换「时间轴 / 改动文件 / 运行命令」与一键对比旧版</span>
+      </div>
+      <div class="proto-right">
+        <div class="seg-group" role="group" aria-label="演示模式">
+          <button class="seg-btn active" id="mode-active" type="button">新版 · 执行中</button>
+          <button class="seg-btn" id="mode-done" type="button">新版 · 已完工</button>
+          <button class="seg-btn warn" id="mode-legacy" type="button">对比旧版（原样）</button>
+        </div>
+        <div class="seg-group" role="group" aria-label="主题">
+          <button class="seg-btn active" id="theme-dark" type="button">🌙 深色</button>
+          <button class="seg-btn" id="theme-light" type="button">☀️ 浅色</button>
+        </div>
+        <a class="proto-link" href="./index.html">控制台完整演示 ↗</a>
+        <a class="proto-link" href="https://github.com/mundus-ai/antigravity-agent-team" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+      </div>
+    </div>
+
+    <!-- Simulated Console Shell -->
+    <div class="console-frame">
+      <header class="top-dock">
+        <div class="dock-left">
+          <span class="brand">
+            <span class="brand-icon">
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><polygon points="8,1.5 13.5,4.7 13.5,11.3 8,14.5 2.5,11.3 2.5,4.7"/></svg>
+            </span>
+            <span>AI 团队</span>
+          </span>
+          <div class="dock-tabs">
+            <span class="dock-tab active">对话中心 <span class="ue-chip sm info ue-mono">160</span></span>
+            <span class="dock-tab">需求池 <span class="ue-chip sm ue-mono">11</span></span>
+            <span class="dock-tab">任务看板</span>
+            <span class="dock-tab">岗位模板 <span class="ue-chip sm ue-mono">6</span></span>
+            <span class="dock-tab">设置</span>
+          </div>
+        </div>
+        <div class="dock-right">
+          <span class="ue-chip info"><span class="ue-dot pulse"></span>蜂群 · 2/7 工作中</span>
+          <span class="ue-chip ok"><span class="ue-dot"></span>直聊在线</span>
+        </div>
+      </header>
+
+      <div class="workspace-split">
+        <!-- Left Roster -->
+        <aside class="roster-col ue-scroll">
+          <div class="roster-sec"><span>总控通道</span><span class="ue-mono">2</span></div>
+          <div class="roster-item">
+            <span class="mono-avatar" style="background:rgba(139,92,246,0.16);color:#A78BFA;border-color:rgba(139,92,246,0.36);">总</span>
+            <div class="roster-meta">
+              <div class="roster-name-row"><span class="roster-name">最高管理员（直聊）</span><span class="ue-chip sm info">等汇报</span></div>
+              <div class="roster-sub">等待 2 位员工汇报</div>
+            </div>
+          </div>
+          <div class="roster-sec" style="margin-top:6px;"><span>研发员工 (6)</span><span style="color:var(--ue-accent);">2 工作中 · 4 待机</span></div>
+          <div class="roster-item active">
+            <span class="mono-avatar" style="background:rgba(16,185,129,0.16);color:#34D399;border-color:rgba(16,185,129,0.36);">QA</span>
+            <div class="roster-meta">
+              <div class="roster-name-row"><span class="roster-name">温宁 (qa-wen)</span><span class="ue-chip sm info"><span class="ue-dot pulse"></span>工作中</span></div>
+              <div class="roster-sub" id="roster-sub-wen">审核官方文档与校验双语侧栏</div>
+            </div>
+          </div>
+          <div class="roster-item">
+            <span class="mono-avatar" style="background:rgba(245,158,11,0.16);color:#FBBF24;border-color:rgba(245,158,11,0.36);">OP</span>
+            <div class="roster-meta">
+              <div class="roster-name-row"><span class="roster-name">周衍 (devops-zhou)</span><span class="ue-chip sm info"><span class="ue-dot pulse"></span>工作中</span></div>
+              <div class="roster-sub">运行 Core 回归测试套件</div>
+            </div>
+          </div>
+          <div class="roster-item">
+            <span class="mono-avatar" style="background:rgba(99,102,241,0.16);color:#818CF8;border-color:rgba(99,102,241,0.36);">FE</span>
+            <div class="roster-meta">
+              <div class="roster-name-row"><span class="roster-name">陈默 (frontend-chen)</span><span class="ue-chip sm ok">待机</span></div>
+              <div class="roster-sub">已交付交互组件</div>
+            </div>
+          </div>
+          <div class="roster-item">
+            <span class="mono-avatar" style="background:rgba(51,156,255,0.16);color:#60A5FA;border-color:rgba(51,156,255,0.36);">BE</span>
+            <div class="roster-meta">
+              <div class="roster-name-row"><span class="roster-name">林屿 (backend-lin)</span><span class="ue-chip sm ok">待机</span></div>
+              <div class="roster-sub">已合入核心重构改动</div>
+            </div>
+          </div>
+        </aside>
+
+        <!-- Right Main Area -->
+        <main class="main-col">
+          <div class="chat-head">
+            <div class="chat-head-left">
+              <div class="chat-title-row">
+                <span class="ue-chip info">蜂群成员</span>
+                <span class="chat-title">温宁 (qa-wen)</span>
+                <span class="ue-chip">测试与技术文档专员</span>
+                <span class="ue-chip info" id="emp-status-chip"><span class="ue-dot pulse"></span>工作中</span>
+                <span class="ue-chip ue-mono">ws:inherit</span>
+              </div>
+              <div class="chat-sub" id="emp-head-sub">质量与文档部 · 当前专注：审核官方文档并校验双语侧栏翻译</div>
+            </div>
+            <div class="chat-head-right">
+              <button class="ue-btn subtle active" id="btn-toggle-drawer" type="button">实时轨迹</button>
+              <button class="ue-btn ghost" id="btn-copy-link" type="button">复制链接</button>
+            </div>
+          </div>
+
+          <!-- Optional Clickable File Preview Drawer -->
+          <section class="file-preview-bar hidden" id="file-preview-bar">
+            <div class="fp-head">
+              <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+                <span class="ue-chip sm pre ue-mono" id="fp-ext">MD</span>
+                <strong id="fp-name" style="font-size:12px;"></strong>
+                <span class="ue-mono" id="fp-path" style="font-size:11px;color:var(--ue-text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <button class="ue-btn sm subtle" id="fp-open-ext" type="button">外部打开 ↗</button>
+                <button class="ue-btn sm ghost" id="fp-close" type="button">关闭</button>
+              </div>
+            </div>
+            <div class="fp-body ue-scroll" id="fp-body"></div>
+          </section>
+
+          <!-- THE REDESIGNED LIVE TRACE DRAWER -->
+          <section class="trace-drawer" id="trace-drawer">
+            <!-- Populated dynamically by JS -->
+          </section>
+
+          <!-- Background Employee Conversation Feed -->
+          <div class="chat-stream-bg ue-scroll">
+            <div class="msg-card">
+              <div class="msg-meta"><strong>温宁 (qa-wen)</strong><span class="ue-mono">12-08 12:24:10</span><span>蜂群消息板</span></div>
+              <div class="msg-body">
+                已按规范完成文档体系全量核查，下一步正在同步双语侧栏配置与最终构建校验：<br />
+                • 文档校验命令：<code>npm run docs:validate</code> &amp; <code>npm run typecheck</code><br />
+                • 同步修改了 <code>sidebars/manual.ts</code>、<code>i18n/en/manual/current.json</code> 等多处导航翻译，校验通过后立即向 <code>@coordinator</code> 汇报最终结果。
+              </div>
+            </div>
+          </div>
+        </main>
+      </div>
+    </div>
+  </div>
+
+  <div class="proto-toast hidden" id="proto-toast"></div>
+
+  <script>
+(() => {
+  const SAMPLE_FILES = {
+    "/workspace/docs-site/content/manual/sprite-renderer.md": {
+      ext: "MD",
+      lines: [
+        "---",
+        "title: Sprite 渲染器组件",
+        "description: 介绍如何在 2D 与 3D 混合场景中使用 SpriteRenderer 配置材质、排序层级、翻转与合批策略。",
+        "---",
+        "",
+        "## 概述",
+        "`SpriteRenderer` 负责在场景中渲染 2D 精灵资产，支持像素级裁剪与动态色彩叠加。",
+        "",
+        "## 常用属性",
+        "- **Sprite**：绑定的精灵资源引用。",
+        "- **Sorting Layer / Order in Layer**：控制透明与多层 2D 元素的绘制顺序。",
+      ],
+      hl: [2, 3],
+    },
+    "/workspace/docs-site/content/manual/standard-render-pipeline.md": {
+      ext: "MD",
+      lines: [
+        "---",
+        "title: 标准渲染管线概览",
+        "description: 了解默认前向与延迟渲染路径的管线阶段、阴影级联配置、后处理栈与性能调优建议。",
+        "---",
+        "",
+        "## 渲染阶段",
+        "1. 阴影贴图生成（Directional / Spot Shadows）",
+        "2. 不透明几何体绘制与深度预通道",
+        "3. 天空盒、透明物体排序与后处理输出",
+      ],
+      hl: [2, 3],
+    },
+    "/workspace/docs-site/i18n/en/manual/current.json": {
+      ext: "JSON",
+      lines: [
+        "{",
+        '  "sidebar.manual.category.Graphics": { "message": "Graphics & Rendering" },',
+        '  "sidebar.manual.category.Sprites": { "message": "2D & Sprites" },',
+        '  "sidebar.manual.category.Assets": { "message": "Asset Pipeline" }',
+        "}",
+      ],
+      hl: [3, 3],
+    },
+    "/workspace/docs-site/i18n/en/scripting-api/current.json": {
+      ext: "JSON",
+      lines: [
+        "{",
+        '  "sidebar.api.category.Rendering": { "message": "Rendering API" },',
+        '  "sidebar.api.category.Sprites": { "message": "Sprite & Atlas API" },',
+        '  "sidebar.api.category.Materials": { "message": "Shader & Material API" }',
+        "}",
+      ],
+      hl: [3, 3],
+    },
+  };
+
+  const SCENARIOS = {
+    active: {
+      isRunning: true,
+      totalSteps: 482,
+      lastUpdated: "12-08 12:28:27",
+      currentFocus: "审核官方文档元数据并校验双语侧栏构建",
+      steps: [
+        { title: "盘点现有文档与失效链接", status: "done" },
+        { title: "补齐渲染与纹理章节说明", status: "done" },
+        { title: "同步中英文侧栏与首页计数", status: "done" },
+        { title: "精修元信息并跑全量校验", status: "in_progress" },
+        { title: "执行生产构建并向总控汇报", status: "pending" },
+      ],
+      events: [
+        {
+          id: "ev-479",
+          stepIndex: 479,
+          createdAt: "12:28:18",
+          category: "edit",
+          headline: "修改了 2 个文档文件",
+          files: [
+            { name: "sprite-renderer.md", dir: "manual", op: "编辑", path: "/workspace/docs-site/content/manual/sprite-renderer.md" },
+            { name: "standard-render-pipeline.md", dir: "manual", op: "编辑", path: "/workspace/docs-site/content/manual/standard-render-pipeline.md" },
+          ],
+          thinking: "Static inspection confirms page counts match expectations at 157 total official pages while isolating no internal term leaks. Description lengths in sprite-renderer and standard-render-pipeline need tightening to stay within 50-120 characters.",
+        },
+        {
+          id: "ev-477",
+          stepIndex: 477,
+          createdAt: "12:28:03",
+          category: "cmd",
+          headline: "运行校验命令 · Audit docs and run docs:validate",
+          command: "npm run docs:validate && npm run typecheck",
+          cmdStatus: "通过",
+          thinking: "Initial validation targets document diff checks and metadata character constraints. Manual page counts must verify at 57, scripting API at 94, and command systems at 6.",
+        },
+        {
+          id: "ev-474",
+          stepIndex: 474,
+          createdAt: "12:27:55",
+          category: "read_burst",
+          headline: "查阅并检索了 5 个配置文件",
+          items: [
+            { name: "docusaurus.config.ts", dir: "docs-site", path: "/workspace/docs-site/content/manual/standard-render-pipeline.md" },
+            { name: "manual.ts", dir: "sidebars", path: "/workspace/docs-site/content/manual/sprite-renderer.md" },
+            { name: "scripting-api.ts", dir: "sidebars", path: "/workspace/docs-site/content/manual/sprite-renderer.md" },
+            { name: "current.json", dir: "en/manual", path: "/workspace/docs-site/i18n/en/manual/current.json" },
+            { name: "current.json", dir: "en/scripting-api", path: "/workspace/docs-site/i18n/en/scripting-api/current.json" },
+          ],
+          thinking: "Cross-checking English sidebar label keys against sidebar TypeScript definitions before batch-updating localized JSON bundles.",
+        },
+        {
+          id: "ev-468",
+          stepIndex: 468,
+          createdAt: "12:27:42",
+          category: "edit",
+          headline: "同步修改了 7 个侧栏与多语言文件",
+          files: [
+            { name: "manual.ts", dir: "sidebars", op: "编辑", path: "/workspace/docs-site/content/manual/standard-render-pipeline.md" },
+            { name: "scripting-api.ts", dir: "sidebars", op: "编辑", path: "/workspace/docs-site/content/manual/standard-render-pipeline.md" },
+            { name: "current.json", dir: "en/manual", op: "编辑", path: "/workspace/docs-site/i18n/en/manual/current.json" },
+            { name: "current.json", dir: "en/scripting-api", op: "编辑", path: "/workspace/docs-site/i18n/en/scripting-api/current.json" },
+            { name: "index.tsx", dir: "src/pages", op: "编辑", path: "/workspace/docs-site/content/manual/sprite-renderer.md" },
+            { name: "code.json", dir: "i18n/en", op: "编辑", path: "/workspace/docs-site/i18n/en/manual/current.json" },
+            { name: "intro.md", dir: "manual", op: "新增", isNew: true, path: "/workspace/docs-site/content/manual/sprite-renderer.md" },
+          ],
+          thinking: "Targeting six distinct navigation, localization, and index files for parallel synchronization. Initial assumption was localized JSON updates would suffice, but manual sidebar structure also needs alignment.",
+        },
+        {
+          id: "ev-461",
+          stepIndex: 461,
+          createdAt: "12:27:01",
+          category: "edit",
+          headline: "批量更新了 5 篇图形渲染文档",
+          files: [
+            { name: "texture-importer.md", dir: "manual", op: "编辑", path: "/workspace/docs-site/content/manual/sprite-renderer.md" },
+            { name: "overview.md", dir: "graphics", op: "编辑", path: "/workspace/docs-site/content/manual/standard-render-pipeline.md" },
+            { name: "standard-render-pipeline.md", dir: "manual", op: "编辑", path: "/workspace/docs-site/content/manual/standard-render-pipeline.md" },
+            { name: "renderer.md", dir: "scripting-api", op: "编辑", path: "/workspace/docs-site/content/manual/sprite-renderer.md" },
+            { name: "textures.md", dir: "scripting-api", op: "编辑", path: "/workspace/docs-site/content/manual/sprite-renderer.md" },
+          ],
+          thinking: "Updated five rendering manual and API reference pages to remove deprecated paragraphs and ensure every example compiles.",
+        },
+        {
+          id: "ev-456",
+          stepIndex: 456,
+          createdAt: "12:25:48",
+          category: "swarm",
+          headline: "在蜂群消息板同步阶段进展",
+          message: "@coordinator 已完成图形与精灵章节改写，正在同步中英文侧栏并准备跑 docs:validate + typecheck 全量门禁。",
+          thinking: "Notifying coordinator of milestone completion before starting build verification.",
+        },
+      ],
+      commands: [
+        { title: "Audit docs and run docs:validate", cmd: "npm run docs:validate && npm run typecheck", time: "12:28:03", step: 477, status: "通过" },
+        { title: "Check bilingual sidebar keys", cmd: "node scripts/check-i18n-keys.mjs --strict", time: "12:26:30", step: 459, status: "通过" },
+        { title: "Verify internal doc boundary rules", cmd: "npm run docs:lint-links", time: "12:24:15", step: 448, status: "通过" },
+      ],
+    },
+    done: {
+      isRunning: false,
+      totalSteps: 486,
+      lastUpdated: "12-08 12:29:40",
+      currentFocus: "全部 5 项校验与文档构建已完成，已向总控交卷待机",
+      steps: [
+        { title: "盘点现有文档与失效链接", status: "done" },
+        { title: "补齐渲染与纹理章节说明", status: "done" },
+        { title: "同步中英文侧栏与首页计数", status: "done" },
+        { title: "精修元信息并跑全量校验", status: "done" },
+        { title: "执行生产构建并向总控汇报", status: "done" },
+      ],
+      events: [
+        {
+          id: "ev-486",
+          stepIndex: 486,
+          createdAt: "12:29:40",
+          category: "swarm",
+          headline: "向最高管理员提交完工汇报",
+          message: "@coordinator 官方文档站双语同步与门禁校验全部通过（157 篇页面 0 断链，docs:validate / typecheck / build 全部绿灯），现已待机。",
+          thinking: "All build gates green; posting structured final handoff report to coordinator.",
+        },
+        {
+          id: "ev-484",
+          stepIndex: 484,
+          createdAt: "12:29:12",
+          category: "cmd",
+          headline: "运行生产构建 · Build bilingual docs site",
+          command: "npm run build",
+          cmdStatus: "通过",
+          thinking: "Running full production static build for both zh-CN and en locales to guarantee zero broken MDX links.",
+        },
+        {
+          id: "ev-479",
+          stepIndex: 479,
+          createdAt: "12:28:18",
+          category: "edit",
+          headline: "修改了 2 个文档文件",
+          files: [
+            { name: "sprite-renderer.md", dir: "manual", op: "编辑", path: "/workspace/docs-site/content/manual/sprite-renderer.md" },
+            { name: "standard-render-pipeline.md", dir: "manual", op: "编辑", path: "/workspace/docs-site/content/manual/standard-render-pipeline.md" },
+          ],
+          thinking: "Final description metadata polish completed.",
+        },
+      ],
+      commands: [
+        { title: "Build bilingual docs site", cmd: "npm run build", time: "12:29:12", step: 484, status: "通过" },
+        { title: "Audit docs and run docs:validate", cmd: "npm run docs:validate && npm run typecheck", time: "12:28:03", step: 477, status: "通过" },
+        { title: "Check bilingual sidebar keys", cmd: "node scripts/check-i18n-keys.mjs --strict", time: "12:26:30", step: 459, status: "通过" },
+        { title: "Verify internal doc boundary rules", cmd: "npm run docs:lint-links", time: "12:24:15", step: 448, status: "通过" },
+      ],
+    },
+  };
+
+  const state = {
+    mode: "active",        // "active" | "done" | "legacy"
+    tab: "timeline",       // "timeline" | "files" | "commands"
+    theme: "dark",
+    stepsExpanded: true,
+    showAllThinking: false,
+    expandedThinkIds: new Set(),
+    expandedBurstIds: new Set(),
+    drawerOpen: true,
+    previewPath: "",
+  };
+
+  function esc(s) {
+    return String(s ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  let toastTimer = null;
+  function showToast(msg) {
+    const el = document.getElementById("proto-toast");
+    el.textContent = msg;
+    el.classList.remove("hidden");
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.add("hidden"), 2600);
+  }
+
+  function openFilePreview(path) {
+    const data = SAMPLE_FILES[path] || SAMPLE_FILES["/workspace/docs-site/content/manual/sprite-renderer.md"];
+    state.previewPath = path;
+    const bar = document.getElementById("file-preview-bar");
+    bar.classList.remove("hidden");
+    document.getElementById("fp-ext").textContent = data.ext;
+    document.getElementById("fp-name").textContent = path.split("/").pop();
+    document.getElementById("fp-path").textContent = path;
+    const [hlStart, hlEnd] = data.hl || [0, 0];
+    document.getElementById("fp-body").innerHTML = data.lines
+      .map((ln, idx) => {
+        const num = idx + 1;
+        const isHl = num >= hlStart && num <= hlEnd;
+        return `<div class="fp-row ${isHl ? "hl" : ""}"><span class="fp-ln">${num}</span><span>${esc(ln) || "&nbsp;"}</span></div>`;
+      })
+      .join("");
+  }
+
+  function collectTouchedFiles(scenario) {
+    const map = new Map();
+    for (const ev of scenario.events) {
+      if (ev.category !== "edit") continue;
+      for (const f of ev.files || []) {
+        const key = `${f.dir}/${f.name}`;
+        if (!map.has(key)) {
+          map.set(key, { ...f, count: 1, lastAt: ev.createdAt });
+        } else {
+          map.get(key).count += 1;
+        }
+      }
+    }
+    return Array.from(map.values());
+  }
+
+  function renderLegacyDrawer() {
+    const sc = SCENARIOS.active;
+    const rows = sc.events
+      .filter((e) => e.category !== "read_burst" && e.category !== "swarm")
+      .map((ev) => {
+        const pills = ev.files
+          ? ev.files.map((f) => `<span class="legacy-pill">🔧 Edited: ${esc(f.name)}</span>`).join("")
+          : `<span class="legacy-pill">🔧 Ran: ${esc(ev.headline.replace("运行校验命令 · ", ""))}</span>`;
+        return `
+          <div class="legacy-item">
+            <div class="legacy-meta">
+              <span>🔧 执行工具 · <span class="ue-mono">Step #${ev.stepIndex}</span></span>
+              <span class="ue-mono">12-08 ${ev.createdAt}</span>
+            </div>
+            <div class="legacy-pills">${pills}</div>
+            <div class="legacy-think">思考: ${esc(ev.thinking)}</div>
+          </div>
+        `;
+      })
+      .join("");
+
+    return `
+      <div class="trace-subbar" style="background:var(--ue-header);">
+        <span style="font-size:11.5px;color:var(--ue-text-muted);">温宁 (qa-wen) 实时轨迹 · 共 ${sc.totalSteps} 步 · 最近更新 ${sc.lastUpdated} · 活跃执行中 <span class="ue-chip sm warn" style="margin-left:6px;">旧版原样对照</span></span>
+        <button class="ue-btn sm ghost" id="btn-close-trace" type="button">收起</button>
+      </div>
+      <div class="trace-body ue-scroll">${rows}</div>
+    `;
+  }
+
+  function renderNewDrawer() {
+    const sc = SCENARIOS[state.mode === "done" ? "done" : "active"];
+    const touchedFiles = collectTouchedFiles(sc);
+    const doneSteps = sc.steps.filter((s) => s.status === "done").length;
+    const totalStepsCnt = sc.steps.length;
+    const pct = totalStepsCnt ? Math.round((doneSteps / totalStepsCnt) * 100) : 0;
+    const activeStep = sc.steps.find((s) => s.status === "in_progress");
+
+    const stepsListHtml = state.stepsExpanded
+      ? `<div class="trace-steps-list">${sc.steps
+          .map((s, idx) => {
+            const cls = s.status === "done" ? "is-done" : s.status === "in_progress" ? "is-active" : "";
+            const icCls = s.status === "done" ? "done" : s.status === "in_progress" ? "active" : "pending";
+            const sym = s.status === "done" ? "✓" : s.status === "in_progress" ? "●" : String(idx + 1);
+            return `<div class="trace-step-row ${cls}"><span class="step-icon ${icCls}">${sym}</span><span>${esc(s.title)}</span></div>`;
+          })
+          .join("")}</div>`
+      : "";
+
+    const statusBadge = sc.isRunning
+      ? `<span class="ue-chip sm info"><span class="ue-dot pulse"></span>活跃执行中</span>`
+      : `<span class="ue-chip sm ok"><span class="ue-dot"></span>已完成并待机</span>`;
+
+    // Main tab content
+    let bodyHtml = "";
+    if (state.tab === "timeline") {
+      // Check duplicate basenames across all edit cards to decide when to emphasize dir
+      const baseCounts = new Map();
+      for (const f of touchedFiles) {
+        baseCounts.set(f.name, (baseCounts.get(f.name) || 0) + 1);
+      }
+
+      bodyHtml = `<div class="tl-wrap">${sc.events
+        .map((ev, idx) => {
+          const isLatest = idx === 0;
+          if (ev.category === "read_burst") {
+            const expanded = state.expandedBurstIds.has(ev.id);
+            const listHtml = expanded
+              ? `<div class="tl-files-row">${ev.items
+                  .map(
+                    (it) =>
+                      `<button class="tl-file-btn" type="button" data-preview="${esc(it.path)}"><span class="tl-file-dir">${esc(it.dir)}/</span><span>${esc(it.name)}</span></button>`
+                  )
+                  .join("")}</div>`
+              : "";
+            return `
+              <div class="tl-node cat-read">
+                <span class="tl-dot"></span>
+                <div class="tl-read-burst">
+                  <div class="tl-read-head" data-toggle-burst="${ev.id}">
+                    <span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;"><span class="ue-chip sm">只读查阅</span><strong>${esc(ev.headline)}</strong><span style="color:var(--ue-text-dim);">（自动折叠 · ${expanded ? "点击收起" : "点击展开明细"}）</span></span>
+                    <span class="ue-mono" style="font-size:10.5px;">${ev.createdAt}</span>
+                  </div>
+                  ${listHtml}
+                </div>
+              </div>
+            `;
+          }
+
+          const catChipMap = {
+            edit: `<span class="ue-chip sm info">修改文件</span>`,
+            cmd: `<span class="ue-chip sm ok">运行命令</span>`,
+            swarm: `<span class="ue-chip sm pre">蜂群汇报</span>`,
+          };
+          const showThink = state.showAllThinking || state.expandedThinkIds.has(ev.id);
+
+          let detailHtml = "";
+          if (ev.category === "edit") {
+            detailHtml = `<div class="tl-files-row">${(ev.files || [])
+              .map((f) => {
+                const showDir = (baseCounts.get(f.name) || 0) > 1 || f.dir;
+                const opCls = f.isNew ? "new" : "";
+                return `
+                  <button class="tl-file-btn" type="button" data-preview="${esc(f.path)}" title="点击预览：${esc(f.path)}">
+                    <span class="tl-file-op ${opCls}">${esc(f.op)}</span>
+                    ${showDir ? `<span class="tl-file-dir">${esc(f.dir)}/</span>` : ""}
+                    <span>${esc(f.name)}</span>
+                  </button>
+                `;
+              })
+              .join("")}</div>`;
+          } else if (ev.category === "cmd") {
+            detailHtml = `
+              <div class="tl-cmd-box">
+                <div><span class="tl-cmd-prompt">$</span><span>${esc(ev.command)}</span></div>
+                <span class="ue-chip sm ok">${esc(ev.cmdStatus || "完成")}</span>
+              </div>
+            `;
+          } else if (ev.category === "swarm") {
+            detailHtml = `<div class="tl-msg-preview">${esc(ev.message)}</div>`;
+          }
+
+          const thinkHtml = showThink && ev.thinking
+            ? `<div class="tl-thinking"><strong>原始思考：</strong>${esc(ev.thinking)}</div>`
+            : "";
+
+          return `
+            <div class="tl-node cat-${ev.category} ${isLatest ? "is-latest" : ""}">
+              <span class="tl-dot"></span>
+              <div class="tl-card">
+                <div class="tl-head">
+                  <div class="tl-head-left">
+                    ${catChipMap[ev.category] || ""}
+                    <span class="tl-headline">${esc(ev.headline)}</span>
+                  </div>
+                  <div class="tl-head-right">
+                    ${ev.thinking ? `<button class="tl-think-toggle" type="button" data-toggle-think="${ev.id}">${showThink ? "隐藏思考" : "查看思考"}</button>` : ""}
+                    <span class="ue-mono">${ev.createdAt}</span>
+                    <span class="ue-mono" title="底层 transcript 步号">#${ev.stepIndex}</span>
+                  </div>
+                </div>
+                ${detailHtml}
+                ${thinkHtml}
+              </div>
+            </div>
+          `;
+        })
+        .join("")}</div>`;
+    } else if (state.tab === "files") {
+      bodyHtml = `<div class="files-grid">${touchedFiles
+        .map(
+          (f) => `
+          <div class="file-summary-card" data-preview="${esc(f.path)}">
+            <div class="fsc-left">
+              <div class="fsc-name">
+                <span class="tl-file-op ${f.isNew ? "new" : ""}">${esc(f.op)}</span>
+                <span>${esc(f.name)}</span>
+              </div>
+              <div class="fsc-path ue-mono">${esc(f.dir)}/${esc(f.name)}</div>
+            </div>
+            <div class="fsc-right">
+              ${f.count > 1 ? `<span class="ue-chip sm info">改 ${f.count} 次</span>` : ""}
+              <span class="ue-mono" style="font-size:10.5px;color:var(--ue-text-dim);">${f.lastAt}</span>
+            </div>
+          </div>
+        `
+        )
+        .join("")}</div>`;
+    } else {
+      bodyHtml = `<div class="cmds-list">${sc.commands
+        .map(
+          (c) => `
+          <div class="cmd-card">
+            <div class="cmd-card-top">
+              <span class="cmd-card-title">${esc(c.title)}</span>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <span class="ue-chip sm ok">${esc(c.status)}</span>
+                <span class="ue-mono" style="font-size:10.5px;color:var(--ue-text-dim);">${c.time} · #${c.step}</span>
+              </div>
+            </div>
+            <div class="tl-cmd-box"><div><span class="tl-cmd-prompt">$</span><span>${esc(c.cmd)}</span></div></div>
+          </div>
+        `
+        )
+        .join("")}</div>`;
+    }
+
+    return `
+      <div class="trace-overview ${sc.isRunning ? "is-running" : ""}">
+        <div class="trace-ov-top">
+          <div class="trace-focus-block">
+            <div class="trace-focus-label">
+              ${statusBadge}
+              <span>最近更新 <span class="ue-mono">${sc.lastUpdated}</span></span>
+              <span>· 底层累计 <span class="ue-mono">${sc.totalSteps}</span> 步</span>
+            </div>
+            <div class="trace-focus-title">${esc(sc.currentFocus)}</div>
+          </div>
+          <div class="trace-ov-right">
+            <span class="trace-stat-pill">已改文件 <strong>${touchedFiles.length}</strong></span>
+            <span class="trace-stat-pill">执行命令 <strong>${sc.commands.length}</strong></span>
+            <button class="ue-btn sm ghost" id="btn-close-trace" type="button">收起</button>
+          </div>
+        </div>
+        <div class="trace-steps-box">
+          <div class="trace-steps-head" id="toggle-steps">
+            <div class="trace-steps-summary">
+              <span class="ue-chip sm ${doneSteps === totalStepsCnt ? "ok" : "info"}">阶段清单 ${doneSteps}/${totalStepsCnt}</span>
+              <div class="trace-progress-track"><div class="trace-progress-fill" style="width:${pct}%;"></div></div>
+              <span class="trace-steps-cur">${
+                activeStep
+                  ? `当前进行中：<strong>${esc(activeStep.title)}</strong>`
+                  : `<strong>全部阶段已完成 ✓</strong>`
+              }</span>
+            </div>
+            <span style="font-size:11px;color:var(--ue-text-muted);">${state.stepsExpanded ? "收起清单 ▴" : "展开清单 ▾"}</span>
+          </div>
+          ${stepsListHtml}
+        </div>
+      </div>
+
+      <div class="trace-subbar">
+        <div class="trace-tabs">
+          <button class="trace-tab ${state.tab === "timeline" ? "active" : ""}" data-tab="timeline" type="button">
+            <span>语义时间轴</span><span class="trace-tab-cnt ue-mono">${sc.events.length}</span>
+          </button>
+          <button class="trace-tab ${state.tab === "files" ? "active" : ""}" data-tab="files" type="button">
+            <span>改动文件</span><span class="trace-tab-cnt ue-mono">${touchedFiles.length}</span>
+          </button>
+          <button class="trace-tab ${state.tab === "commands" ? "active" : ""}" data-tab="commands" type="button">
+            <span>运行命令</span><span class="trace-tab-cnt ue-mono">${sc.commands.length}</span>
+          </button>
+        </div>
+        <div class="trace-tools-right">
+          <label class="trace-toggle-lbl" title="默认隐藏模型原始英文内心独白，勾选后全部展开">
+            <input type="checkbox" id="chk-show-thinking" ${state.showAllThinking ? "checked" : ""} />
+            <span>显示思考过程</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="trace-body ue-scroll">${bodyHtml}</div>
+    `;
+  }
+
+  function render() {
+    const drawer = document.getElementById("trace-drawer");
+    const isDone = state.mode === "done";
+    document.getElementById("emp-status-chip").className = `ue-chip ${isDone ? "ok" : "info"}`;
+    document.getElementById("emp-status-chip").innerHTML = isDone
+      ? `<span class="ue-dot"></span>待机`
+      : `<span class="ue-dot pulse"></span>工作中`;
+    document.getElementById("emp-head-sub").textContent = isDone
+      ? "质量与文档部 · 全部文档校验与构建已通过并向总控汇报"
+      : "质量与文档部 · 当前专注：审核官方文档元数据并校验双语侧栏构建";
+    document.getElementById("roster-sub-wen").textContent = isDone
+      ? "已提交完工汇报 · 待机"
+      : "审核官方文档与校验双语侧栏";
+
+    document.getElementById("btn-toggle-drawer").classList.toggle("active", state.drawerOpen);
+    drawer.classList.toggle("hidden", !state.drawerOpen);
+    if (!state.drawerOpen) return;
+
+    drawer.innerHTML = state.mode === "legacy" ? renderLegacyDrawer() : renderNewDrawer();
+
+    const closeBtn = document.getElementById("btn-close-trace");
+    if (closeBtn) {
+      closeBtn.onclick = () => {
+        state.drawerOpen = false;
+        render();
+      };
+    }
+    const toggleSteps = document.getElementById("toggle-steps");
+    if (toggleSteps) {
+      toggleSteps.onclick = () => {
+        state.stepsExpanded = !state.stepsExpanded;
+        render();
+      };
+    }
+    const chkThink = document.getElementById("chk-show-thinking");
+    if (chkThink) {
+      chkThink.onchange = () => {
+        state.showAllThinking = chkThink.checked;
+        render();
+      };
+    }
+    for (const btn of drawer.querySelectorAll("[data-tab]")) {
+      btn.onclick = () => {
+        state.tab = btn.getAttribute("data-tab") || "timeline";
+        render();
+      };
+    }
+    for (const btn of drawer.querySelectorAll("[data-toggle-think]")) {
+      btn.onclick = () => {
+        const id = btn.getAttribute("data-toggle-think");
+        if (state.expandedThinkIds.has(id)) state.expandedThinkIds.delete(id);
+        else state.expandedThinkIds.add(id);
+        render();
+      };
+    }
+    for (const btn of drawer.querySelectorAll("[data-toggle-burst]")) {
+      btn.onclick = () => {
+        const id = btn.getAttribute("data-toggle-burst");
+        if (state.expandedBurstIds.has(id)) state.expandedBurstIds.delete(id);
+        else state.expandedBurstIds.add(id);
+        render();
+      };
+    }
+    for (const btn of drawer.querySelectorAll("[data-preview]")) {
+      btn.onclick = () => openFilePreview(btn.getAttribute("data-preview") || "");
+    }
+  }
+
+  // Bind top control bar
+  const setMode = (m) => {
+    state.mode = m;
+    state.drawerOpen = true;
+    document.getElementById("mode-active").classList.toggle("active", m === "active");
+    document.getElementById("mode-done").classList.toggle("active", m === "done");
+    document.getElementById("mode-legacy").classList.toggle("active", m === "legacy");
+    render();
+  };
+  document.getElementById("mode-active").onclick = () => setMode("active");
+  document.getElementById("mode-done").onclick = () => setMode("done");
+  document.getElementById("mode-legacy").onclick = () => setMode("legacy");
+
+  const setTheme = (t) => {
+    state.theme = t;
+    document.documentElement.dataset.theme = t;
+    document.getElementById("theme-dark").classList.toggle("active", t === "dark");
+    document.getElementById("theme-light").classList.toggle("active", t === "light");
+  };
+  document.getElementById("theme-dark").onclick = () => setTheme("dark");
+  document.getElementById("theme-light").onclick = () => setTheme("light");
+
+  document.getElementById("btn-toggle-drawer").onclick = () => {
+    state.drawerOpen = !state.drawerOpen;
+    render();
+  };
+  document.getElementById("btn-copy-link").onclick = () => showToast("已复制员工会话链接（原型演示）");
+  document.getElementById("fp-close").onclick = () => {
+    state.previewPath = "";
+    document.getElementById("file-preview-bar").classList.add("hidden");
+  };
+  document.getElementById("fp-open-ext").onclick = () => showToast(`将调用系统默认应用打开：${state.previewPath}`);
+
+  render();
+})();
+  </script>
+</body>
+</html>
