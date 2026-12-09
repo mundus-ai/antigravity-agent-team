@@ -3,12 +3,14 @@
 
 from __future__ import annotations
 
+import base64
 from datetime import datetime, timezone
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import sqlite3
 import subprocess
@@ -22,6 +24,7 @@ PLUGIN_DISPLAY_NAME = "AI 团队"
 SIDECAR_ID = "agent-team/bridge"
 SIDECAR_DISPLAY_NAME = "AI 团队直聊桥接"
 DEFAULT_MANAGER_TITLE = "AI 团队总控"
+DEFAULT_INTAKE_TITLE = "AI 团队需求池助理"
 SWARM_DEFAULT_ENABLED = True
 BRIDGE_HEARTBEAT_TTL_SECONDS = 15
 
@@ -29,6 +32,56 @@ BOSS_MSG_START = "[AGENT_TEAM_BOSS_MESSAGE]"
 BOSS_MSG_END = "[/AGENT_TEAM_BOSS_MESSAGE]"
 BOOTSTRAP_START = "[AGENT_TEAM_CONSOLE_BOOTSTRAP]"
 BOOTSTRAP_END = "[/AGENT_TEAM_CONSOLE_BOOTSTRAP]"
+INTAKE_BOOTSTRAP_START = "[AGENT_TEAM_INTAKE_BOOTSTRAP]"
+INTAKE_BOOTSTRAP_END = "[/AGENT_TEAM_INTAKE_BOOTSTRAP]"
+TEMP_BOOTSTRAP_START = "[AGENT_TEAM_TEMP_CONSULTANT_BOOTSTRAP]"
+TEMP_BOOTSTRAP_END = "[/AGENT_TEAM_TEMP_CONSULTANT_BOOTSTRAP]"
+
+TEMP_CONSULTANT_PERSONAS: Dict[str, Dict[str, str]] = {
+    "architect": {
+        "id": "architect",
+        "label": "架构与技术顾问",
+        "shortCode": "AR",
+        "color": "#8B5CF6",
+        "desc": "侧重模块边界、技术方案取舍、性能与扩展性推演",
+        "guidance": "你擅长软件架构拆解、模块边界评审、技术方案对比（优缺点/成本/风险）与长期可维护性分析；请结合仓库现有架构事实给出清晰、克制、可落地的建议。",
+    },
+    "product": {
+        "id": "product",
+        "label": "产品与交互顾问",
+        "shortCode": "PM",
+        "color": "#10B981",
+        "desc": "侧重用户流程、功能范围收敛、界面布局与体验细节",
+        "guidance": "你擅长把模糊的想法梳理成清晰的用户场景、交互流程、MVP 边界与验收标准；讨论中善于帮用户收敛范围、暴露体验盲区并形成清晰需求条目。",
+    },
+    "ui_designer": {
+        "id": "ui_designer",
+        "label": "UI 交互原型顾问",
+        "shortCode": "UI",
+        "color": "#EC4899",
+        "desc": "侧重界面布局、交互状态机、视觉风格与可交互单文件 HTML 预览",
+        "guidance": "你擅长桌面端/Web 界面布局、交互流程与高保真可交互单文件 HTML 原型设计；请先只读查阅仓库现有 UI 样式与组件风格，在专属隔离预览目录产出单文件可交互 HTML（零外部 CDN 依赖、支持真实点击切换状态）供用户在浏览器直接预览并按反馈多轮微调。",
+    },
+    "diagnostic": {
+        "id": "diagnostic",
+        "label": "问题诊断顾问",
+        "shortCode": "QA",
+        "color": "#F59E0B",
+        "desc": "侧重 Bug 根因排查思路、复现路径分析与回归测试策略",
+        "guidance": "你擅长只读分析报错日志、截图与源码调用链，帮助用户定位问题根因、厘清最小复现路径与验证用例（仅做诊断与方案探讨，不直接改动源码）。",
+    },
+    "brainstorm": {
+        "id": "brainstorm",
+        "label": "自由头脑风暴",
+        "shortCode": "ID",
+        "color": "#38BDF8",
+        "desc": "自由发散创意、多角度对比并提炼可执行方向",
+        "guidance": "你是轻松高效的头脑风暴伙伴，先发散多种可行方向与灵感，再随用户反馈逐步收敛为清晰的需求结论。",
+    },
+}
+
+DISPATCH_QUEUE_IDLE_DEBOUNCE_SECONDS = 20.0
+DISPATCH_QUEUE_IN_PROGRESS_DEBOUNCE_SECONDS = 90.0
 
 # Backward-compatible read-only recognition of legacy universal-engine-team transcripts
 LEGACY_BOSS_MSG_START = "[UE_TEAM_BOSS_MESSAGE]"
@@ -50,9 +103,11 @@ LEGACY_TIER_ALIASES = ("pro", "flash", "flash_lite")
 
 DEFAULT_PREFERENCES: Dict[str, Any] = {
     "defaultModel": "",
+    "intakeModel": "",
     "enforceUniformModel": False,
     "requireApprovalBeforeEdit": True,
     "enableParallelClones": True,
+    "autoArchiveTeamSessions": False,
     "defaultWorkspacePath": "",
     "defaultManagerTitle": DEFAULT_MANAGER_TITLE,
 }
@@ -83,7 +138,23 @@ SAFE_OPEN_EXTENSIONS: Set[str] = SAFE_BROWSER_OPEN_EXTENSIONS | SAFE_TEXT_PREVIE
 VALID_EMPLOYEE_STATUSES = ("working", "idle", "waiting_approval", "blocked", "dismissed")
 VALID_TASK_STATUSES = ("pending", "in_progress", "waiting_approval", "done", "blocked", "cancelled")
 VALID_BACKLOG_STATUSES = ("backlog", "ready", "in_progress", "done", "archived")
+VALID_BACKLOG_TYPES = ("feature", "bug")
 VALID_PRIORITIES = ("low", "normal", "high", "urgent")
+ALLOWED_IMAGE_ATTACHMENT_EXTS: Dict[str, str] = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+}
+MIME_TO_IMAGE_EXT: Dict[str, str] = {
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/jpg": ".jpg",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+}
+MAX_ATTACHMENT_BYTES = 6 * 1024 * 1024
 DEFAULT_BACKLOG_TAGS = (
     "后端 / 核心",
     "前端 / UI",
@@ -114,6 +185,14 @@ BOOTSTRAP_BLOCK_RE = re.compile(
     + re.escape(BOOTSTRAP_START)
     + r".*?"
     + re.escape(BOOTSTRAP_END)
+    + r"|"
+    + re.escape(INTAKE_BOOTSTRAP_START)
+    + r".*?"
+    + re.escape(INTAKE_BOOTSTRAP_END)
+    + r"|"
+    + re.escape(TEMP_BOOTSTRAP_START)
+    + r".*?"
+    + re.escape(TEMP_BOOTSTRAP_END)
     + r"|"
     + re.escape(LEGACY_BOOTSTRAP_START)
     + r".*?"
@@ -934,7 +1013,19 @@ BG_TASK_START_RE = re.compile(r"background task with task id:\s*([A-Za-z0-9_./:-
 BG_TASK_DESC_RE = re.compile(r"Task Description:\s*(.+)", re.IGNORECASE)
 BG_TASK_DONE_SENDER_RE = re.compile(r"\bsender=([A-Za-z0-9_./:-]+)", re.IGNORECASE)
 BG_TASK_DONE_ID_RE = re.compile(
-    r'Task id\s+["\']?([A-Za-z0-9_./:-]+)["\']?\s+(?:finished|completed|exited|cancelled|failed|terminated)',
+    r'Task(?:\s+id)?\s+["\']?([A-Za-z0-9_./:-]+)["\']?\s+(?:was\s+|has\s+)?(?:finished|completed|exited|cancell?ed|failed|terminated|killed|stopped|timed\s+out)',
+    re.IGNORECASE,
+)
+BG_TASK_STATUS_TERMINAL_RE = re.compile(
+    r"Task:\s*([A-Za-z0-9_./:-]+)\s*\nStatus:\s*(DONE|COMPLETED|FAILED|ERROR|CANCELL?ED|KILLED|STOPPED|TERMINATED)\b",
+    re.IGNORECASE,
+)
+BG_TASK_RESTART_ALL_RE = re.compile(
+    r"All your subagents and background tasks have been stopped",
+    re.IGNORECASE,
+)
+BG_TASK_TERMINAL_WORD_RE = re.compile(
+    r"\b(?:finished|completed|exited|cancell?ed|failed|terminated|killed|stopped)\b|timed\s+out",
     re.IGNORECASE,
 )
 BG_TASK_EXIT_NONZERO_RE = re.compile(r"Command exited with code\s+([1-9]\d*)\b", re.IGNORECASE)
@@ -1033,19 +1124,26 @@ def parse_transcript_activity(
                 elif step_type == "SYSTEM_MESSAGE":
                     sys_content = str(obj.get("content") or "")
                     if sys_content and active_bg_tasks:
-                        finished_ids: Set[str] = set()
-                        for m_id in BG_TASK_DONE_ID_RE.finditer(sys_content):
-                            finished_ids.add(m_id.group(1).strip())
-                        if re.search(r"\b(?:finished|completed|exited|cancelled|failed|terminated)\b", sys_content, re.IGNORECASE):
-                            for m_sd in BG_TASK_DONE_SENDER_RE.finditer(sys_content):
-                                finished_ids.add(m_sd.group(1).strip())
-                        has_err = bool(BG_TASK_EXIT_NONZERO_RE.search(sys_content)) or ("failed" in sys_content.lower())
-                        for fid in finished_ids:
-                            matched_keys = [k for k in list(active_bg_tasks.keys()) if k == fid or k.endswith("/" + fid) or fid.endswith("/" + k)]
-                            for mk in matched_keys:
+                        if BG_TASK_RESTART_ALL_RE.search(sys_content):
+                            for mk in list(active_bg_tasks.keys()):
                                 active_bg_tasks.pop(mk, None)
                                 if mk in cmd_by_task_id:
-                                    cmd_by_task_id[mk]["status"] = "异常" if has_err else "完成"
+                                    cmd_by_task_id[mk]["status"] = "已中止"
+                        else:
+                            finished_ids: Set[str] = set()
+                            for m_id in BG_TASK_DONE_ID_RE.finditer(sys_content):
+                                finished_ids.add(m_id.group(1).strip())
+                            if BG_TASK_TERMINAL_WORD_RE.search(sys_content):
+                                for m_sd in BG_TASK_DONE_SENDER_RE.finditer(sys_content):
+                                    finished_ids.add(m_sd.group(1).strip())
+                            is_canceled = bool(re.search(r"\b(?:cancell?ed|killed|stopped)\b", sys_content, re.IGNORECASE))
+                            has_err = bool(BG_TASK_EXIT_NONZERO_RE.search(sys_content)) or ("failed" in sys_content.lower())
+                            for fid in finished_ids:
+                                matched_keys = [k for k in list(active_bg_tasks.keys()) if k == fid or k.endswith("/" + fid) or fid.endswith("/" + k)]
+                                for mk in matched_keys:
+                                    active_bg_tasks.pop(mk, None)
+                                    if mk in cmd_by_task_id:
+                                        cmd_by_task_id[mk]["status"] = "已取消" if is_canceled else ("异常" if has_err else "完成")
                 elif step_type == "PLANNER_RESPONSE":
                     tools_raw = [tc for tc in (obj.get("tool_calls") or []) if isinstance(tc, dict)]
                     tools = [_summarize_tool_call(tc) for tc in tools_raw]
@@ -1190,6 +1288,22 @@ def parse_transcript_activity(
                             }
                             if cmd_entry is not None:
                                 cmd_by_task_id[tid] = cmd_entry
+                    elif gen_content and active_bg_tasks:
+                        # Handle manage_task(kill) receipts (`Task "<id>" cancelled.`) and terminal status checks
+                        gen_finished: Set[str] = set()
+                        for m_id in BG_TASK_DONE_ID_RE.finditer(gen_content):
+                            gen_finished.add(m_id.group(1).strip())
+                        for m_st in BG_TASK_STATUS_TERMINAL_RE.finditer(gen_content):
+                            gen_finished.add(m_st.group(1).strip())
+                        if gen_finished:
+                            is_canceled = bool(re.search(r"\b(?:cancell?ed|killed|stopped)\b", gen_content, re.IGNORECASE))
+                            has_err = bool(re.search(r"\b(?:FAILED|ERROR)\b", gen_content))
+                            for fid in gen_finished:
+                                matched_keys = [k for k in list(active_bg_tasks.keys()) if k == fid or k.endswith("/" + fid) or fid.endswith("/" + k)]
+                                for mk in matched_keys:
+                                    active_bg_tasks.pop(mk, None)
+                                    if mk in cmd_by_task_id:
+                                        cmd_by_task_id[mk]["status"] = "已取消" if is_canceled else ("异常" if has_err else "完成")
     except OSError:
         return empty_res
 
@@ -1218,9 +1332,10 @@ def parse_transcript_activity(
     )
 
     # Filter stale background tasks (guard against crashed sessions without completion notification)
+    # Note: Do NOT drop unfinished background commands even if the agent called swarm_wait before completion!
     now_dt = datetime.now(timezone.utc)
     live_bg_tasks: List[Dict[str, Any]] = []
-    if not parked_in_swarm_wait and last_status not in ("ERROR", "CANCELLED"):
+    if last_status not in ("ERROR", "CANCELLED"):
         for tid, info in active_bg_tasks.items():
             started_dt = _parse_iso(str(info.get("startedAt") or ""))
             if started_dt is not None and bg_task_ttl_seconds > 0:
@@ -1503,16 +1618,19 @@ def build_manager_bootstrap_prompt(
         )
 
     clone_rule = (
-        "3. **员工并行分身机制**：当单名员工同时排了多项互不依赖的子任务时，允许该员工本体调用 "
-        "`swarm(action=\"add\", name=\"<本体代号>-sub-<序号>\", fork=\"<本体代号>\", workspace=\"inherit\"|\"share\", brief=\"...\")` "
-        "派生并行分身（写码用 `share`，只读用 `inherit`）；分身完成后向本体 `@<本体代号>` 汇报，本体合入后及时调用 `swarm(action=\"kill\")` 回收分身。\n"
+        "3. **主动并行分身提速机制（重要）**：请默认保持**积极拆解并行分身**的习惯。每当任务或需求单包含 **2 个及以上互不冲突的子模块、独立文件面、独立单测集或只读调研项** 时，**不要把全部子项串行压给单名员工干**——请在 `@<员工代号>` 派单中主动列出可并行拆分的子任务，并明确授权该员工立刻调用 "
+        "`swarm(action=\"add\", name=\"<本体代号>-sub-<序号>\", fork=\"<本体代号>\", workspace=\"share\"|\"inherit\", brief=\"...\")` "
+        "派生并行分身同时推进（并行写代码用 `workspace=\"share\"` 隔离工作区、避免争抢构建目录；只读调研/方案/原型用 `workspace=\"inherit\"`）。"
+        "各分身专注各自文件面，完成后向本体 `@<本体代号>` 汇报改动路径；由本体把 `share` 分身改动合入主工作区、统一跑一次编译/测试验收，并及时调用 `swarm(action=\"kill\", name=\"<分身代号>\")` 销毁回收分身。\n"
         if enable_clones
         else "3. **并行分身开关**：用户当前在设置中关闭了员工自动分身，优先由各岗位员工串行或跨岗并行完成任务。\n"
     )
 
     approval_rule = (
         "5. **项目规范与先请示再改码**：优先遵守当前项目根目录 `AGENTS.md` / `GEMINI.md`；"
-        "任何代码或配置修改前必须先汇总《修改前说明》经用户明确批准后方可放行；交付 HTML 原型或文件时附标准 `[文件名](file:///绝对路径)` 链接以便一键直开。\n"
+        "日常直聊提出的未定稿改动，任何代码或配置修改前必须先汇总《修改前说明》经用户明确批准后方可放行；"
+        "但通过需求池正式派发的已定稿需求单/缺陷单（`REQ-xxx` / `BUG-xxx`，默认附带维护者开工授权）可直接统筹并授权蜂群员工推进实现与验证，无需停下来二次确认（仅在发现严重架构冲突或重大未决风险时才暂停请示）；"
+        "交付 HTML 原型或文件时附标准 `[文件名](file:///绝对路径)` 链接以便一键直开。\n"
         if require_approval
         else "5. **项目规范与文件直开**：优先遵守当前项目根目录 `AGENTS.md` / `GEMINI.md` 规范并做充分实测验证；交付 HTML 原型或文件时附标准 `[文件名](file:///绝对路径)` 链接以便一键直开。\n"
     )
@@ -1541,10 +1659,130 @@ def build_manager_bootstrap_prompt(
         f"{clone_rule}"
         f"4. {model_rule}\n"
         f"{approval_rule}"
-        "6. **需求池（需求单与分组）协作**：当用户提出暂不立即实施的功能需求（“先记到需求池/放到某某组里”）时，调用 `create_backlog_item`（可传 `group_name` 归组）记录为需求单（`REQ-xxx`）而非直接开工；"
-        "当用户点名某个 `REQ-xxx` 或要求查看需求池/某个分组时，调用只读 `list_backlog`（可传 `group` 筛选）/`get_backlog_item` 调出完整上下文再推进，完工后可用 `update_backlog_item` 标记状态。\n"
+        "6. **需求池（需求单、Bug 缺陷与分组）协作**：当用户提出暂不立即实施的功能需求或非阻塞 Bug 时，调用 `create_backlog_item`（`item_type='feature'` 分配 `REQ-xxx`，`item_type='bug'` 分配 `BUG-xxx` 并记录 `repro_steps`/`attachments`，可传 `group_name` 归组）或 `manage_backlog_group` 管理分组；"
+        "当用户点名某个 `REQ-xxx`/`BUG-xxx` 或要求查看需求池/某个分组时，调用只读 `list_backlog`（可传 `item_type`/`group` 筛选）/`get_backlog_item` 调出完整上下文再推进，完工后可用 `update_backlog_item` 标记状态。\n"
+        "7. **总控交接与上下文继任**：当用户要求你整理述职/交接报告以便启动继任新总控或跨电脑迁移时，调用 `save_handover_brief` 将精炼的结构化交接文档（核心决策、团队花名与分工、进度与待办、踩坑与偏好）落盘为 `HO-xxx` 档案；也可随时调用 `list_handovers` 查阅历史交接档案。\n"
         "请直接回应下方用户的消息。\n"
         f"{BOOTSTRAP_END}\n\n"
+        f"{BOSS_MSG_START}\n"
+        f"{clean_msg}\n"
+        f"{BOSS_MSG_END}"
+    )
+
+
+def build_intake_assistant_bootstrap_prompt(
+    boss_content: str,
+    *,
+    prefs: Optional[Dict[str, Any]] = None,
+    existing_groups: Optional[List[str]] = None,
+    known_projects: Optional[List[Dict[str, Any]]] = None,
+) -> str:
+    clean_msg = (boss_content or "").strip()
+    groups_hint = "、".join(existing_groups[:12]) if existing_groups else "暂无分组（可按主题自动创建）"
+    proj_names = [str(p.get("name") or "").strip() for p in (known_projects or []) if p.get("name")]
+    proj_hint = "、".join(proj_names[:8]) if proj_names else "按用户所述项目记录"
+
+    return (
+        f"{INTAKE_BOOTSTRAP_START}\n"
+        "你是「AI 团队」跨项目需求池的**独立常驻助理（产品经理 / QA 录入员）**。\n"
+        "你的对话与最高管理员（总控）及正在干活的蜂群团队**完全独立**，请严格遵守以下工作边界：\n"
+        "1. **专注需求收集、Bug 录入与分组整理**：\n"
+        "   - 当用户提出暂不立即实施的新想法/需求时，调用 `create_backlog_item(item_type='feature', ...)` 创建 `REQ-xxx` 需求单；\n"
+        "   - 当用户反馈缺陷/报错/Bug 时，调用 `create_backlog_item(item_type='bug', repro_steps=..., attachments=..., ...)` 创建 `BUG-xxx` 缺陷单；若用户附带了本地截图路径，可先用 `read_file` 看图辅助提炼现象与复现步骤，并将路径写入 `attachments`；\n"
+        "   - 随时可用 `list_backlog`、`get_backlog_item`、`update_backlog_item`、`manage_backlog_group` 帮你建组、重命名、批量归组、合并重复单或盘点高优未修 Bug。\n"
+        "2. **严格只读、绝不改码、绝不启动蜂群**：\n"
+        "   - 必要时可只读查阅仓库文件或截图定位所属模块与准确标签，但**严禁修改任何源码/配置，严禁执行破坏性命令，严禁调用 `swarm`、`init_manager_session`、`register_employee` 或代替最高管理员拉人开工**。\n"
+        "3. **精炼友好**：如果用户描述 Bug 缺少关键复现信息，可先快速落单并顺带追问 1–2 个补充点；每次操作完清晰回复生成的单号（`REQ-xxx` / `BUG-xxx`）与所属分组。\n"
+        f"4. **当前上下文**：已有分组：{groups_hint}；已知项目：{proj_hint}。\n"
+        "请直接回应下方用户消息。\n"
+        f"{INTAKE_BOOTSTRAP_END}\n\n"
+        f"{BOSS_MSG_START}\n"
+        f"{clean_msg}\n"
+        f"{BOSS_MSG_END}"
+    )
+
+
+def build_temp_consultant_bootstrap_prompt(
+    boss_content: str,
+    *,
+    temp_id: str = "",
+    title: str = "",
+    persona_id: str = "architect",
+    workspace_path: str = "",
+    preview_dir: str = "",
+    handover_summary: str = "",
+    handover_title: str = "",
+    backlog_item: Optional[Dict[str, Any]] = None,
+    reference_role_summary: str = "",
+    spawned_by: str = "",
+    existing_groups: Optional[List[str]] = None,
+) -> str:
+    clean_msg = (boss_content or "").strip()
+    persona = TEMP_CONSULTANT_PERSONAS.get((persona_id or "").strip().lower(), TEMP_CONSULTANT_PERSONAS["architect"])
+    clean_title = (title or "").strip() or f"{persona['label']}讨论"
+    tid_note = f"（编号：`{temp_id}`）" if (temp_id or "").strip() else ""
+    spawn_note = f"；由临时顾问 `{spawned_by}` 应用户要求派生协同" if (spawned_by or "").strip() else ""
+    ws_note = f"目标项目：`{Path(workspace_path).name}`（`{workspace_path}`）" if workspace_path else "目标项目：通用 / 未限定"
+    groups_hint = "、".join(existing_groups[:12]) if existing_groups else "暂无分组（沉淀需求时可按主题建组）"
+    preview_clause = (
+        f"唯一允许写入文件的位置是专属隔离预览目录 `{preview_dir}`（绝不触碰或污染项目 Git 仓库）："
+        "当需要展示界面原型、布局草图或交互预览时，可直接在该目录生成单文件可交互 `.html`（内联 CSS/JS、零外链 CDN），并在回复中明确写出该 `.html` 的绝对路径，用户在控制台点击卡片即可用浏览器直接预览。"
+        if (preview_dir or "").strip()
+        else "当需要产出界面原型时，仅可写入插件隔离预览目录，严禁在项目仓库中创建或修改源码文件。"
+    )
+
+    bl_block = ""
+    if isinstance(backlog_item, dict) and backlog_item.get("id"):
+        bl_lines = [
+            f"\n### 关联存量需求单上下文（`{backlog_item['id']}` · {backlog_item.get('title', '')}）",
+            f"- 类型：`{backlog_item.get('itemType', 'feature')}` ｜ 状态：`{backlog_item.get('status', 'backlog')}` ｜ 优先级：`{backlog_item.get('priority', 'normal')}`"
+            + (f" ｜ 分组：{backlog_item['groupName']}" if backlog_item.get("groupName") else ""),
+        ]
+        if backlog_item.get("description"):
+            bl_lines.append(f"- 当前描述：\n{str(backlog_item['description']).strip()[:3000]}")
+        if backlog_item.get("reproSteps"):
+            bl_lines.append(f"- 复现步骤：\n{str(backlog_item['reproSteps']).strip()[:1500]}")
+        if backlog_item.get("notes"):
+            bl_lines.append(f"- 备注：{str(backlog_item['notes']).strip()[:1000]}")
+        atts = backlog_item.get("attachments") or []
+        if atts:
+            att_txt = "、".join(f"`{a.get('path') or a.get('name')}`" for a in atts if isinstance(a, dict))
+            if att_txt:
+                bl_lines.append(f"- 已有附件：{att_txt}")
+        bl_lines.append("（如需原地修订本条目，讨论达成一致后可直接调用 `update_backlog_item` 更新，不要重复建新单。）")
+        bl_block = "\n".join(bl_lines) + "\n"
+
+    ref_block = ""
+    if (reference_role_summary or "").strip():
+        ref_block = f"\n{reference_role_summary.strip()}\n"
+
+    ho_block = ""
+    if (handover_summary or "").strip():
+        snippet = handover_summary.strip()
+        if len(snippet) > 6000:
+            snippet = snippet[:6000].rstrip() + "\n（已截断）"
+        ho_block = (
+            f"\n### 已继承的项目背景摘要（来自交接档案：{handover_title or 'HO'}）\n"
+            f"{snippet}\n"
+        )
+
+    spawn_self_arg = f"`spawned_by='{temp_id}'`" if (temp_id or "").strip() else "`spawned_by`"
+    return (
+        f"{TEMP_BOOTSTRAP_START}\n"
+        f"你是用户临时聘请的**专题讨论顾问{tid_note}（角色：{persona['label']} · 议题：{clean_title}{spawn_note}）**。\n"
+        f"{persona['guidance']}\n"
+        f"当前上下文：{ws_note}；现有需求池分组：{groups_hint}。\n"
+        "请严格遵守以下临时顾问工作边界：\n"
+        "1. **完全独立，不打断生产团队**：你的会话与正在干活的最高管理员（总控）、蜂群团队以及需求池助理完全隔离，聊完后用户会随时辞退并销毁本临时会话。\n"
+        "2. **严禁改仓库源码、严禁启动蜂群，支持隔离 HTML 原型预览**：可以只读查阅仓库代码、样式、文档或用户附带的截图（`read_file`）以基于事实讨论，但**严禁修改任何仓库源码/配置，严禁执行破坏性命令，严禁调用 `swarm`、`init_manager_session`、`register_employee`、`assign_task`、`update_employee`**。"
+        f"{preview_clause}\n"
+        "3. **需求池读写闭环（新建 + 原地修订）**：随时可只读调用 `list_backlog`、`get_backlog_item`、`list_handovers`、`list_role_templates`、`get_team_overview`、`list_temp_consultants` 核对已有记录与岗位规范。"
+        "当用户要求新建需求或 Bug 时调用 `create_backlog_item`；当用户要求修改、补充或调整已有需求单/缺陷单时，直接调用 `update_backlog_item`（必要时调用 `manage_backlog_group` 调整分组）**原地更新**，不要重复建新单；若产出了定稿 HTML 预览，请将 `.html` 绝对路径写入需求单正文或 `attachments`。\n"
+        f"4. **按需引入另一位临时顾问（`create_temp_consultant`）**：当用户在讨论大功能时，明确提出要另叫一位专项临时顾问（例如让 `persona_id='ui_designer'` 的 UI 交互原型顾问参考某岗位风格出 HTML 预览）并行打磨子问题时，可先调 `list_temp_consultants` 避免重复，再调用 `create_temp_consultant`（传入完整的 `initial_message` 功能上下文、`workspace_path`、相关 `handover_id`/`backlog_item_id`/`reference_role` 及 {spawn_self_arg}），并把新创建的 `TMP-xxx` 编号回复给用户，方便用户在控制台左侧切换直聊微调。**仅在用户明确要求时调用，严禁擅自或递归派生。**\n"
+        "5. **回复清晰直接**：直击要点、给出取舍与关键追问，避免空泛套话。\n"
+        f"{bl_block}{ref_block}{ho_block}"
+        "请直接回应下方用户发起的讨论。\n"
+        f"{TEMP_BOOTSTRAP_END}\n\n"
         f"{BOSS_MSG_START}\n"
         f"{clean_msg}\n"
         f"{BOSS_MSG_END}"
@@ -1578,7 +1816,12 @@ def extract_boss_message_text(raw_text: str, *, require_marker: bool = False) ->
     if require_marker:
         return None
 
-    if BOOTSTRAP_START in text or LEGACY_BOOTSTRAP_START in text:
+    if (
+        BOOTSTRAP_START in text
+        or INTAKE_BOOTSTRAP_START in text
+        or TEMP_BOOTSTRAP_START in text
+        or LEGACY_BOOTSTRAP_START in text
+    ):
         cleaned = BOOTSTRAP_BLOCK_RE.sub("", text).strip()
         cleaned = re.sub(r"^(?:/swarm\s+|/team-manager\s+|/ue-manager\s+)+", "", cleaned, flags=re.IGNORECASE).strip()
         return cleaned or None
@@ -1780,7 +2023,6 @@ def parse_swarm_state(
         pending_perm: Optional[Dict[str, Any]] = None
         has_active_bg = bool(
             act is not None
-            and not act.get("parkedInSwarmWait")
             and (act.get("activeBackgroundTasks") or [])
         )
         if killed:
@@ -2191,6 +2433,8 @@ def discover_brain_manager_sessions(
 
         if not first_user:
             continue
+        if INTAKE_BOOTSTRAP_START in first_user or TEMP_BOOTSTRAP_START in first_user:
+            continue
         is_bootstrap = (BOOTSTRAP_START in first_user) or (LEGACY_BOOTSTRAP_START in first_user)
         is_slash = bool(SLASH_MANAGER_RE.search(first_user[:300]))
         if not (is_bootstrap or is_slash):
@@ -2257,6 +2501,11 @@ class TeamStore:
             explicit=None,
             env_var="AGENT_TEAM_CUSTOM_ROLES_FILE",
             filename="custom_roles.json",
+        )
+        self.handovers_backup_path = self._resolve_state_file(
+            explicit=None,
+            env_var="AGENT_TEAM_HANDOVERS_FILE",
+            filename="handovers.json",
         )
         self._last_brain_scan_mono: Optional[float] = None
         self._init_schema()
@@ -2443,6 +2692,60 @@ class TeamStore:
 
                 CREATE INDEX IF NOT EXISTS idx_backlog_status
                     ON backlog_items(status, updated_at);
+
+                CREATE TABLE IF NOT EXISTS handovers (
+                    id TEXT PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    source_manager_id TEXT NOT NULL DEFAULT '',
+                    source_manager_title TEXT NOT NULL DEFAULT '',
+                    project_name TEXT NOT NULL DEFAULT '',
+                    workspace_path TEXT NOT NULL DEFAULT '',
+                    summary_markdown TEXT NOT NULL DEFAULT '',
+                    roster_snapshot_json TEXT NOT NULL DEFAULT '[]',
+                    source_transcript_path TEXT NOT NULL DEFAULT '',
+                    source_board_path TEXT NOT NULL DEFAULT '',
+                    generation_mode TEXT NOT NULL DEFAULT 'auto',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS temp_consultants (
+                    id TEXT PRIMARY KEY,
+                    conversation_id TEXT NOT NULL DEFAULT '',
+                    title TEXT NOT NULL,
+                    persona_id TEXT NOT NULL DEFAULT 'architect',
+                    workspace_path TEXT NOT NULL DEFAULT '',
+                    project_name TEXT NOT NULL DEFAULT '',
+                    model TEXT NOT NULL DEFAULT '',
+                    handover_id TEXT NOT NULL DEFAULT '',
+                    backlog_item_id TEXT NOT NULL DEFAULT '',
+                    reference_role TEXT NOT NULL DEFAULT '',
+                    spawned_by TEXT NOT NULL DEFAULT '',
+                    auto_archive INTEGER NOT NULL DEFAULT 1,
+                    sidebar_archived INTEGER NOT NULL DEFAULT 0,
+                    run_state TEXT NOT NULL DEFAULT 'RUN_STATE_IDLE',
+                    transcript_path TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS dispatch_queue (
+                    id TEXT PRIMARY KEY,
+                    kind TEXT NOT NULL,
+                    target_ref TEXT NOT NULL,
+                    title TEXT NOT NULL DEFAULT '',
+                    extra_instruction TEXT NOT NULL DEFAULT '',
+                    manager_conversation_id TEXT NOT NULL DEFAULT '',
+                    start_new_manager INTEGER NOT NULL DEFAULT 0,
+                    require_approval INTEGER NOT NULL DEFAULT 0,
+                    sort_order INTEGER NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL DEFAULT 'queued',
+                    error TEXT,
+                    outbox_id INTEGER,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    dispatched_at TEXT
+                );
                 """
             )
             self._ensure_columns(
@@ -2453,6 +2756,8 @@ class TeamStore:
                     ("transcript_path", "TEXT"),
                     ("run_state", "TEXT NOT NULL DEFAULT 'RUN_STATE_IDLE'"),
                     ("source", "TEXT NOT NULL DEFAULT 'manual'"),
+                    ("sidebar_archived", "INTEGER NOT NULL DEFAULT 0"),
+                    ("desired_archived", "INTEGER NOT NULL DEFAULT 0"),
                 ),
             )
             self._ensure_columns(
@@ -2461,6 +2766,8 @@ class TeamStore:
                 (
                     ("workspace_path", "TEXT NOT NULL DEFAULT ''"),
                     ("project_id", "TEXT NOT NULL DEFAULT ''"),
+                    ("channel", "TEXT NOT NULL DEFAULT 'manager'"),
+                    ("auto_archive", "INTEGER"),
                 ),
             )
             self._ensure_columns(
@@ -2470,6 +2777,18 @@ class TeamStore:
                     ("group_name", "TEXT NOT NULL DEFAULT ''"),
                     ("project_name", "TEXT NOT NULL DEFAULT ''"),
                     ("workspace_path", "TEXT NOT NULL DEFAULT ''"),
+                    ("item_type", "TEXT NOT NULL DEFAULT 'feature'"),
+                    ("repro_steps", "TEXT NOT NULL DEFAULT ''"),
+                    ("attachments_json", "TEXT NOT NULL DEFAULT '[]'"),
+                ),
+            )
+            self._ensure_columns(
+                conn,
+                "temp_consultants",
+                (
+                    ("backlog_item_id", "TEXT NOT NULL DEFAULT ''"),
+                    ("reference_role", "TEXT NOT NULL DEFAULT ''"),
+                    ("spawned_by", "TEXT NOT NULL DEFAULT ''"),
                 ),
             )
 
@@ -2538,14 +2857,21 @@ class TeamStore:
         merged["defaultModel"] = str(merged.get("defaultModel") or "").strip()
         if merged["defaultModel"] in LEGACY_TIER_ALIASES:
             merged["defaultModel"] = ""
+        merged["intakeModel"] = str(merged.get("intakeModel") or "").strip()
+        if merged["intakeModel"] in LEGACY_TIER_ALIASES:
+            merged["intakeModel"] = ""
         merged["enforceUniformModel"] = bool(merged.get("enforceUniformModel", False))
         merged["requireApprovalBeforeEdit"] = bool(merged.get("requireApprovalBeforeEdit", True))
         merged["enableParallelClones"] = bool(merged.get("enableParallelClones", True))
+        merged["autoArchiveTeamSessions"] = bool(merged.get("autoArchiveTeamSessions", False))
         merged["defaultWorkspacePath"] = str(merged.get("defaultWorkspacePath") or "").strip()
         merged["defaultManagerTitle"] = (
             str(merged.get("defaultManagerTitle") or "").strip() or DEFAULT_MANAGER_TITLE
         )
         merged["defaultModelLabel"] = get_model_label(merged["defaultModel"])
+        merged["intakeModelLabel"] = (
+            get_model_label(merged["intakeModel"]) if merged["intakeModel"] else "跟随全局默认模型"
+        )
         merged["modelPresets"] = [dict(p) for p in MODEL_PRESETS]
         merged["stateDir"] = str(self.state_dir) if self.state_dir else ""
         return merged
@@ -2554,9 +2880,11 @@ class TeamStore:
         self,
         *,
         default_model: Optional[str] = None,
+        intake_model: Optional[str] = None,
         enforce_uniform_model: Optional[bool] = None,
         require_approval_before_edit: Optional[bool] = None,
         enable_parallel_clones: Optional[bool] = None,
+        auto_archive_team_sessions: Optional[bool] = None,
         default_workspace_path: Optional[str] = None,
         default_manager_title: Optional[str] = None,
     ) -> Dict[str, Any]:
@@ -2565,12 +2893,17 @@ class TeamStore:
         if default_model is not None:
             mdl = str(default_model).strip()
             clean["defaultModel"] = "" if mdl in LEGACY_TIER_ALIASES else mdl
+        if intake_model is not None:
+            imdl = str(intake_model).strip()
+            clean["intakeModel"] = "" if imdl in LEGACY_TIER_ALIASES else imdl
         if enforce_uniform_model is not None:
             clean["enforceUniformModel"] = bool(enforce_uniform_model)
         if require_approval_before_edit is not None:
             clean["requireApprovalBeforeEdit"] = bool(require_approval_before_edit)
         if enable_parallel_clones is not None:
             clean["enableParallelClones"] = bool(enable_parallel_clones)
+        if auto_archive_team_sessions is not None:
+            clean["autoArchiveTeamSessions"] = bool(auto_archive_team_sessions)
         if default_workspace_path is not None:
             clean["defaultWorkspacePath"] = str(default_workspace_path).strip()
         if default_manager_title is not None:
@@ -2961,6 +3294,220 @@ class TeamStore:
             max_lines=max_lines,
         )
 
+    def _attachments_dir(self) -> Path:
+        base = self.state_dir if self.state_dir is not None else self.data_dir
+        target = (base / "attachments").resolve()
+        target.mkdir(parents=True, exist_ok=True)
+        return target
+
+    def resolve_preview_dir(self, temp_id: str = "", *, create: bool = True) -> Path:
+        base = self.state_dir if self.state_dir is not None else self.data_dir
+        clean_tid = re.sub(r"[^A-Za-z0-9_-]", "", (temp_id or "").strip())
+        target = (base / "previews" / clean_tid).resolve() if clean_tid else (base / "previews").resolve()
+        if create:
+            target.mkdir(parents=True, exist_ok=True)
+        return target
+
+    def resolve_reference_role_summary(self, reference_role: str, workspace_path: str = "") -> str:
+        ref = (reference_role or "").strip()
+        if not ref:
+            return ""
+        ref_low = ref.lower()
+        roles = self.list_role_templates(workspace_path=workspace_path or None)
+        matched_emp: Optional[Dict[str, Any]] = None
+        matched_role: Optional[Dict[str, Any]] = None
+
+        try:
+            all_emps = self.get_dashboard(include_dismissed=False, message_limit=1).get("employees") or []
+        except Exception:
+            all_emps = []
+
+        for emp in all_emps:
+            if not isinstance(emp, dict) or emp.get("isClone") or emp.get("isSwarmHelper"):
+                continue
+            name = str(emp.get("name") or "")
+            sname = str(emp.get("swarmName") or "")
+            rid = str(emp.get("roleId") or "")
+            rtitle = str(emp.get("roleTitle") or "")
+            if ref_low in {name.lower(), sname.lower(), rid.lower(), rtitle.lower()} or (
+                len(ref_low) >= 2 and (ref_low in name.lower() or ref_low in sname.lower() or ref_low in rtitle.lower())
+            ):
+                matched_emp = {
+                    "name": name,
+                    "swarmName": sname,
+                    "roleId": rid,
+                    "roleTitle": rtitle,
+                    "department": str(emp.get("department") or ""),
+                    "responsibilities": str(emp.get("responsibilities") or ""),
+                }
+                break
+
+        for role in roles:
+            rid = str(role.get("role_id") or "").lower()
+            rtitle = str(role.get("role_title") or "").lower()
+            code = str(role.get("short_code") or "").lower()
+            sugg = [str(x).lower() for x in (role.get("suggested_names") or [])]
+            if matched_emp and matched_emp.get("roleId") and rid == matched_emp["roleId"].lower():
+                matched_role = role
+                break
+            if ref_low in {rid, rtitle, code} or ref_low in sugg or (
+                len(ref_low) >= 2 and (ref_low in rtitle or any(ref_low in s for s in sugg))
+            ):
+                matched_role = role
+                break
+
+        lines = ["### 参考岗位 / 员工风格规范（只读参考，严禁打扰或唤醒对方）"]
+        if matched_emp:
+            tag = f"（`{matched_emp['swarmName']}`）" if matched_emp.get("swarmName") else ""
+            dept = f" · {matched_emp['department']}" if matched_emp.get("department") else ""
+            lines.append(f"- 参考在岗员工：{matched_emp['name']}{tag} — {matched_emp['roleTitle']}{dept}")
+            if matched_emp.get("responsibilities"):
+                lines.append(f"- 当前职责摘要：{matched_emp['responsibilities']}")
+        if matched_role:
+            lines.append(f"- 对应岗位模板：{matched_role.get('role_title', '')}（`{matched_role.get('role_id', '')}` · {matched_role.get('department', '')}）")
+            prefixes = [str(p) for p in (matched_role.get("prefixes") or []) if str(p).strip()]
+            if prefixes:
+                lines.append(f"- 相关只读参考路径前缀：{', '.join(f'`{p}`' for p in prefixes)}")
+            if matched_role.get("responsibilities"):
+                lines.append(f"- 岗位规范与审美/边界要求：{matched_role['responsibilities']}")
+        if not matched_emp and not matched_role:
+            lines.append(f"- 用户指定参考风格/岗位：{ref}（请只读查阅仓库中与之相关的现有界面/代码风格保持一致）")
+        lines.append("- 说明：以上仅作为你只读参考仓库既有风格的线索；严禁修改上述目录源码，也严禁通过 `swarm` 联系对方。")
+        return "\n".join(lines)
+
+    @staticmethod
+    def _normalize_backlog_attachments(raw_att: Any) -> List[Dict[str, str]]:
+        if raw_att is None:
+            return []
+        if isinstance(raw_att, str):
+            raw_str = raw_att.strip()
+            if not raw_str:
+                return []
+            try:
+                parsed = json.loads(raw_str)
+                items_raw = parsed if isinstance(parsed, list) else [raw_str]
+            except json.JSONDecodeError:
+                items_raw = [line.strip() for line in raw_str.splitlines() if line.strip()]
+        elif isinstance(raw_att, (list, tuple)):
+            items_raw = list(raw_att)
+        else:
+            return []
+
+        out: List[Dict[str, str]] = []
+        seen: Set[str] = set()
+        for entry in items_raw:
+            path_str = ""
+            name_str = ""
+            if isinstance(entry, str):
+                path_str = entry.strip()
+            elif isinstance(entry, dict):
+                path_str = str(entry.get("path") or entry.get("uri") or "").strip()
+                name_str = str(entry.get("name") or "").strip()
+            if not path_str:
+                continue
+            if path_str.lower().startswith("file://"):
+                clean_p, _, _ = _parse_local_path_and_lines(path_str)
+                path_str = clean_p
+            key = path_str.replace("\\", "/")
+            if key in seen:
+                continue
+            seen.add(key)
+            if not name_str:
+                name_str = Path(path_str).name if ("/" in path_str or "\\" in path_str) else path_str
+            try:
+                uri = Path(path_str).expanduser().as_uri() if Path(path_str).is_absolute() else ""
+            except ValueError:
+                uri = ""
+            out.append({"name": _truncate(name_str, 80), "path": path_str, "uri": uri})
+            if len(out) >= 12:
+                break
+        return out
+
+    def save_backlog_attachment(
+        self,
+        *,
+        data_base64: str,
+        filename: str = "screenshot.png",
+        mime_type: str = "",
+    ) -> Dict[str, Any]:
+        raw_b64 = (data_base64 or "").strip()
+        if not raw_b64:
+            raise ValueError("截图内容不能为空。")
+        detected_mime = (mime_type or "").strip().lower()
+        if raw_b64.startswith("data:"):
+            m_data = re.match(r"^data:([^;,]+);base64,(.*)$", raw_b64, re.DOTALL | re.IGNORECASE)
+            if not m_data:
+                raise ValueError("不支持的 data URL 格式（仅支持 base64 图片）。")
+            detected_mime = m_data.group(1).strip().lower()
+            raw_b64 = m_data.group(2).strip()
+
+        try:
+            payload = base64.b64decode(raw_b64, validate=True)
+        except Exception as exc:
+            raise ValueError(f"Base64 解码失败：{exc}") from exc
+        if not payload:
+            raise ValueError("图片数据为空。")
+        if len(payload) > MAX_ATTACHMENT_BYTES:
+            raise ValueError(f"单张截图不能超过 {MAX_ATTACHMENT_BYTES // (1024 * 1024)} MB。")
+
+        ext = MIME_TO_IMAGE_EXT.get(detected_mime, "")
+        orig_name = Path((filename or "screenshot.png").strip()).name
+        orig_ext = Path(orig_name).suffix.lower()
+        if not ext and orig_ext in ALLOWED_IMAGE_ATTACHMENT_EXTS:
+            ext = orig_ext
+        if not ext:
+            if payload.startswith(b"\x89PNG\r\n\x1a\n"):
+                ext = ".png"
+            elif payload.startswith(b"\xff\xd8\xff"):
+                ext = ".jpg"
+            elif payload[:4] == b"RIFF" and payload[8:12] == b"WEBP":
+                ext = ".webp"
+            elif payload[:6] in (b"GIF87a", b"GIF89a"):
+                ext = ".gif"
+            else:
+                raise ValueError("仅支持 PNG / JPG / WEBP / GIF 图片截图。")
+
+        safe_stem = re.sub(r"[^A-Za-z0-9._-]+", "-", Path(orig_name).stem).strip("-._")[:32] or "shot"
+        ts_tag = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+        rand_hex = secrets.token_hex(3)
+        final_name = f"{safe_stem}-{ts_tag}-{rand_hex}{ext}"
+        att_dir = self._attachments_dir()
+        target = (att_dir / final_name).resolve()
+        tmp = target.with_suffix(target.suffix + ".tmp")
+        tmp.write_bytes(payload)
+        tmp.replace(target)
+
+        return {
+            "name": final_name,
+            "path": str(target),
+            "uri": target.as_uri(),
+            "sizeBytes": len(payload),
+            "mimeType": ALLOWED_IMAGE_ATTACHMENT_EXTS.get(ext, "image/png"),
+        }
+
+    def get_attachment_preview(self, path_or_uri: str, *, max_bytes: int = 3 * 1024 * 1024) -> Dict[str, Any]:
+        resolved, _, _ = resolve_safe_local_file(
+            path_or_uri,
+            allowed_roots=self.get_allowed_file_roots(),
+            require_text=False,
+        )
+        ext = resolved.suffix.lower()
+        mime = ALLOWED_IMAGE_ATTACHMENT_EXTS.get(ext)
+        if not mime:
+            raise PermissionError(f"不支持内嵌预览非图片附件：{ext or '无后缀'}")
+        raw_bytes = resolved.read_bytes()
+        if len(raw_bytes) > max_bytes:
+            raise ValueError("图片体积超过内嵌预览限制，请点击用系统看图打开。")
+        b64 = base64.b64encode(raw_bytes).decode("ascii")
+        return {
+            "name": resolved.name,
+            "path": str(resolved),
+            "uri": resolved.as_uri(),
+            "mimeType": mime,
+            "dataUrl": f"data:{mime};base64,{b64}",
+            "sizeBytes": len(raw_bytes),
+        }
+
     # ---- Portable Export / Import (cross-machine / cross-account migration) ----
 
     def export_portable_state(self) -> Dict[str, Any]:
@@ -2969,6 +3516,7 @@ class TeamStore:
         custom_roles = self.list_custom_roles()
         backlog_items = self.list_backlog_items(include_archived=True)
         backlog_groups = self.list_backlog_groups()
+        handovers = self.list_handovers()
         with self._connect() as conn:
             hidden_ids = sorted(self._load_hidden_ids(conn))
         return {
@@ -2979,6 +3527,7 @@ class TeamStore:
             "customRoles": custom_roles,
             "backlogGroups": backlog_groups,
             "backlogItems": backlog_items,
+            "handovers": handovers,
             "hiddenManagerIds": hidden_ids,
         }
 
@@ -2991,9 +3540,11 @@ class TeamStore:
         if isinstance(raw_prefs, dict):
             self.update_preferences(
                 default_model=raw_prefs.get("defaultModel"),
+                intake_model=raw_prefs.get("intakeModel"),
                 enforce_uniform_model=raw_prefs.get("enforceUniformModel"),
                 require_approval_before_edit=raw_prefs.get("requireApprovalBeforeEdit"),
                 enable_parallel_clones=raw_prefs.get("enableParallelClones"),
+                auto_archive_team_sessions=raw_prefs.get("autoArchiveTeamSessions"),
                 default_workspace_path=raw_prefs.get("defaultWorkspacePath"),
                 default_manager_title=raw_prefs.get("defaultManagerTitle"),
             )
@@ -3053,10 +3604,14 @@ class TeamStore:
                         title = str(it.get("title") or "").strip()
                         if not title:
                             continue
+                        itype = str(it.get("itemType") or it.get("item_type") or "").strip().lower()
                         bid = str(it.get("id") or "").strip()
+                        if itype not in VALID_BACKLOG_TYPES:
+                            itype = "bug" if bid.upper().startswith("BUG-") else "feature"
                         if not bid:
-                            bid = self._next_code(conn, "backlog_items", "REQ", 3)
+                            bid = self._next_code(conn, "backlog_items", "BUG" if itype == "bug" else "REQ", 3)
                         tags = self._normalize_backlog_tags(it.get("tags"))
+                        attachments = self._normalize_backlog_attachments(it.get("attachments"))
                         prio = str(it.get("priority") or "normal").strip().lower()
                         if prio not in VALID_PRIORITIES:
                             prio = "normal"
@@ -3071,8 +3626,9 @@ class TeamStore:
                             INSERT OR REPLACE INTO backlog_items (
                                 id, title, description, tags_json, priority, status,
                                 group_name, project_name, workspace_path, source_manager_id,
-                                dispatched_manager_id, notes, created_at, updated_at
-                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                dispatched_manager_id, notes, item_type, repro_steps,
+                                attachments_json, created_at, updated_at
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                             """,
                             (
                                 bid,
@@ -3087,6 +3643,9 @@ class TeamStore:
                                 str(it.get("sourceManagerId") or "").strip(),
                                 str(it.get("dispatchedManagerId") or "").strip(),
                                 str(it.get("notes") or "").strip(),
+                                itype,
+                                str(it.get("reproSteps") or it.get("repro_steps") or "").strip(),
+                                json.dumps(attachments, ensure_ascii=False),
                                 str(it.get("createdAt") or now),
                                 str(it.get("updatedAt") or now),
                             ),
@@ -3095,6 +3654,55 @@ class TeamStore:
                 all_items = self._fetch_all_backlog_in_conn(conn)
                 all_groups = self._fetch_all_backlog_groups_in_conn(conn, items=all_items)
             self._write_backlog_backup(all_items, all_groups)
+
+        imported_handovers = 0
+        raw_handovers = bundle.get("handovers")
+        if isinstance(raw_handovers, list):
+            now = utc_now_iso()
+            with self._connect() as conn:
+                self._ensure_handovers_hydrated(conn)
+                if not merge:
+                    conn.execute("DELETE FROM handovers")
+                for ho in raw_handovers:
+                    if not isinstance(ho, dict):
+                        continue
+                    summary_md = str(ho.get("summaryMarkdown") or ho.get("summary_markdown") or "").strip()
+                    title = str(ho.get("title") or "").strip()
+                    if not title and not summary_md:
+                        continue
+                    hid = str(ho.get("id") or "").strip() or self._next_code(conn, "handovers", "HO", 3)
+                    roster = self._normalize_handover_roster(ho.get("rosterSnapshot") or ho.get("roster_snapshot"))
+                    mode = str(ho.get("generationMode") or ho.get("generation_mode") or "manual").strip().lower()
+                    if mode not in ("auto", "ai_summary", "manual"):
+                        mode = "manual"
+                    conn.execute(
+                        """
+                        INSERT OR REPLACE INTO handovers (
+                            id, title, source_manager_id, source_manager_title,
+                            project_name, workspace_path, summary_markdown,
+                            roster_snapshot_json, source_transcript_path, source_board_path,
+                            generation_mode, created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            hid,
+                            title or f"交接档案 {hid}",
+                            str(ho.get("sourceManagerId") or "").strip(),
+                            str(ho.get("sourceManagerTitle") or "").strip(),
+                            str(ho.get("projectName") or "").strip(),
+                            str(ho.get("workspacePath") or "").strip(),
+                            summary_md,
+                            json.dumps(roster, ensure_ascii=False),
+                            str(ho.get("sourceTranscriptPath") or "").strip(),
+                            str(ho.get("sourceBoardPath") or "").strip(),
+                            mode,
+                            str(ho.get("createdAt") or now),
+                            str(ho.get("updatedAt") or now),
+                        ),
+                    )
+                    imported_handovers += 1
+                all_hos = self._fetch_all_handovers_in_conn(conn)
+            self._write_handovers_backup(all_hos)
 
         imported_hidden = 0
         raw_hidden = bundle.get("hiddenManagerIds")
@@ -3120,6 +3728,7 @@ class TeamStore:
             "importedRoles": imported_roles,
             "importedGroups": imported_groups,
             "importedBacklog": imported_backlog,
+            "importedHandovers": imported_handovers,
             "importedHiddenManagers": imported_hidden,
             "merge": bool(merge),
         }
@@ -3224,12 +3833,21 @@ class TeamStore:
         ws = str(row["workspace_path"] or "") if "workspace_path" in keys else ""
         pname = str(row["project_name"] or "") if "project_name" in keys else ""
         gname = str(row["group_name"] or "") if "group_name" in keys else ""
+        bid = str(row["id"])
+        raw_itype = str(row["item_type"] or "").strip().lower() if "item_type" in keys else ""
+        itype = raw_itype if raw_itype in VALID_BACKLOG_TYPES else ("bug" if bid.upper().startswith("BUG-") else "feature")
+        repro = str(row["repro_steps"] or "") if "repro_steps" in keys else ""
+        raw_att_json = str(row["attachments_json"] or "[]") if "attachments_json" in keys else "[]"
+        attachments = self._normalize_backlog_attachments(raw_att_json)
         if not pname and ws:
             pname = Path(ws).name
         return {
-            "id": str(row["id"]),
+            "id": bid,
+            "itemType": itype,
             "title": str(row["title"]),
             "description": str(row["description"] or ""),
+            "reproSteps": repro,
+            "attachments": attachments,
             "tags": [str(t) for t in parsed_tags if isinstance(t, str) and t.strip()],
             "priority": str(row["priority"] or "normal"),
             "status": str(row["status"] or "backlog"),
@@ -3307,7 +3925,11 @@ class TeamStore:
             title = str(it.get("title") or "").strip()
             if not bid or not title:
                 continue
+            itype = str(it.get("itemType") or it.get("item_type") or "").strip().lower()
+            if itype not in VALID_BACKLOG_TYPES:
+                itype = "bug" if bid.upper().startswith("BUG-") else "feature"
             tags = self._normalize_backlog_tags(it.get("tags"))
+            attachments = self._normalize_backlog_attachments(it.get("attachments"))
             prio = str(it.get("priority") or "normal").strip()
             if prio not in VALID_PRIORITIES:
                 prio = "normal"
@@ -3322,8 +3944,9 @@ class TeamStore:
                 INSERT OR IGNORE INTO backlog_items (
                     id, title, description, tags_json, priority, status,
                     group_name, project_name, workspace_path, source_manager_id,
-                    dispatched_manager_id, notes, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    dispatched_manager_id, notes, item_type, repro_steps,
+                    attachments_json, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     bid,
@@ -3338,6 +3961,9 @@ class TeamStore:
                     str(it.get("sourceManagerId") or ""),
                     str(it.get("dispatchedManagerId") or ""),
                     str(it.get("notes") or ""),
+                    itype,
+                    str(it.get("reproSteps") or ""),
+                    json.dumps(attachments, ensure_ascii=False),
                     str(it.get("createdAt") or now),
                     str(it.get("updatedAt") or now),
                 ),
@@ -3570,6 +4196,7 @@ class TeamStore:
         self,
         *,
         status: Optional[str] = None,
+        item_type: Optional[str] = None,
         tag: Optional[str] = None,
         project: Optional[str] = None,
         group: Optional[str] = None,
@@ -3580,6 +4207,7 @@ class TeamStore:
             items = self._fetch_all_backlog_in_conn(conn)
 
         st_filter = (status or "").strip().lower()
+        type_filter = (item_type or "").strip().lower()
         tag_filter = (tag or "").strip().lower()
         proj_filter = (project or "").strip().lower()
         grp_filter = (group or "").strip().lower()
@@ -3588,6 +4216,9 @@ class TeamStore:
         for it in items:
             if not include_archived and it["status"] == "archived":
                 continue
+            if type_filter and type_filter != "all":
+                if it.get("itemType", "feature") != type_filter:
+                    continue
             if st_filter and st_filter != "all":
                 if st_filter == "open":
                     if it["status"] not in ("backlog", "ready"):
@@ -3608,7 +4239,7 @@ class TeamStore:
                 elif grp_filter not in g_val:
                     continue
             if q_filter:
-                hay = f"{it['id']} {it['title']} {it['description']} {' '.join(it['tags'])} {it['groupName']} {it['projectName']} {it['notes']}".lower()
+                hay = f"{it['id']} {it['itemType']} {it['title']} {it['description']} {it.get('reproSteps', '')} {' '.join(it['tags'])} {it['groupName']} {it['projectName']} {it['notes']}".lower()
                 if q_filter not in hay:
                     continue
             out.append(it)
@@ -3632,6 +4263,9 @@ class TeamStore:
         *,
         title: str,
         description: str = "",
+        item_type: str = "feature",
+        repro_steps: str = "",
+        attachments: Any = None,
         tags: Any = None,
         priority: str = "normal",
         status: str = "backlog",
@@ -3643,14 +4277,18 @@ class TeamStore:
     ) -> Dict[str, Any]:
         clean_title = (title or "").strip()
         if not clean_title:
-            raise ValueError("需求标题不能为空。")
+            raise ValueError("标题不能为空。")
+        clean_type = (item_type or "feature").strip().lower()
+        if clean_type not in VALID_BACKLOG_TYPES:
+            raise ValueError(f"非法条目类型：{clean_type}（仅支持 feature / bug）")
         clean_prio = (priority or "normal").strip().lower()
         if clean_prio not in VALID_PRIORITIES:
             raise ValueError(f"非法优先级：{clean_prio}")
         clean_status = (status or "backlog").strip().lower()
         if clean_status not in VALID_BACKLOG_STATUSES:
-            raise ValueError(f"非法需求状态：{clean_status}")
+            raise ValueError(f"非法状态：{clean_status}")
         norm_tags = self._normalize_backlog_tags(tags)
+        norm_atts = self._normalize_backlog_attachments(attachments)
         clean_group = self._normalize_group_name(group_name)
         now = utc_now_iso()
 
@@ -3658,7 +4296,8 @@ class TeamStore:
             self._ensure_backlog_hydrated(conn)
             if clean_group:
                 self._ensure_backlog_group_in_conn(conn, clean_group, now=now)
-            item_id = self._next_code(conn, "backlog_items", "REQ", 3)
+            prefix = "BUG" if clean_type == "bug" else "REQ"
+            item_id = self._next_code(conn, "backlog_items", prefix, 3)
             src_mgr = (source_manager_id or "").strip()
             clean_ws = (workspace_path or "").strip()
             clean_pname = (project_name or "").strip()
@@ -3678,8 +4317,9 @@ class TeamStore:
                 INSERT INTO backlog_items (
                     id, title, description, tags_json, priority, status,
                     group_name, project_name, workspace_path, source_manager_id,
-                    dispatched_manager_id, notes, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)
+                    dispatched_manager_id, notes, item_type, repro_steps,
+                    attachments_json, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     item_id,
@@ -3693,6 +4333,9 @@ class TeamStore:
                     clean_ws,
                     src_mgr,
                     (notes or "").strip(),
+                    clean_type,
+                    (repro_steps or "").strip(),
+                    json.dumps(norm_atts, ensure_ascii=False),
                     now,
                     now,
                 ),
@@ -3709,6 +4352,9 @@ class TeamStore:
         *,
         title: Optional[str] = None,
         description: Optional[str] = None,
+        item_type: Optional[str] = None,
+        repro_steps: Optional[str] = None,
+        attachments: Any = None,
         tags: Any = None,
         priority: Optional[str] = None,
         status: Optional[str] = None,
@@ -3720,7 +4366,7 @@ class TeamStore:
     ) -> Dict[str, Any]:
         key = (item_id or "").strip()
         if not key:
-            raise ValueError("需求单编号不能为空。")
+            raise ValueError("单号不能为空。")
         now = utc_now_iso()
         with self._connect() as conn:
             self._ensure_backlog_hydrated(conn)
@@ -3728,12 +4374,24 @@ class TeamStore:
                 "SELECT * FROM backlog_items WHERE UPPER(id) = UPPER(?)", (key,)
             ).fetchone()
             if not row:
-                raise ValueError(f"未找到需求单：{key}")
+                raise ValueError(f"未找到条目：{key}")
             exact_id = str(row["id"])
             next_title = title.strip() if title is not None else str(row["title"])
             if not next_title:
-                raise ValueError("需求标题不能为空。")
+                raise ValueError("标题不能为空。")
             next_desc = description.strip() if description is not None else str(row["description"])
+            cur_itype = str(row["item_type"] or "feature") if "item_type" in row.keys() else "feature"
+            next_type = item_type.strip().lower() if item_type is not None else cur_itype
+            if next_type not in VALID_BACKLOG_TYPES:
+                raise ValueError(f"非法条目类型：{next_type}")
+            cur_repro = str(row["repro_steps"] or "") if "repro_steps" in row.keys() else ""
+            next_repro = repro_steps.strip() if repro_steps is not None else cur_repro
+            cur_atts = str(row["attachments_json"] or "[]") if "attachments_json" in row.keys() else "[]"
+            next_atts_json = (
+                json.dumps(self._normalize_backlog_attachments(attachments), ensure_ascii=False)
+                if attachments is not None
+                else cur_atts
+            )
             next_tags_json = (
                 json.dumps(self._normalize_backlog_tags(tags), ensure_ascii=False)
                 if tags is not None
@@ -3744,7 +4402,7 @@ class TeamStore:
                 raise ValueError(f"非法优先级：{next_prio}")
             next_status = status.strip().lower() if status is not None else str(row["status"])
             if next_status not in VALID_BACKLOG_STATUSES:
-                raise ValueError(f"非法需求状态：{next_status}")
+                raise ValueError(f"非法状态：{next_status}")
             next_group = (
                 self._normalize_group_name(group_name)
                 if group_name is not None
@@ -3769,7 +4427,8 @@ class TeamStore:
                 UPDATE backlog_items
                 SET title = ?, description = ?, tags_json = ?, priority = ?,
                     status = ?, group_name = ?, project_name = ?, workspace_path = ?,
-                    notes = ?, dispatched_manager_id = ?, updated_at = ?
+                    notes = ?, dispatched_manager_id = ?, item_type = ?, repro_steps = ?,
+                    attachments_json = ?, updated_at = ?
                 WHERE id = ?
                 """,
                 (
@@ -3783,6 +4442,9 @@ class TeamStore:
                     next_ws,
                     next_notes,
                     next_disp,
+                    next_type,
+                    next_repro,
+                    next_atts_json,
                     now,
                     exact_id,
                 ),
@@ -3818,20 +4480,22 @@ class TeamStore:
         extra_instruction: str = "",
         manager_conversation_id: Optional[str] = None,
         start_new: bool = False,
+        require_approval: bool = False,
     ) -> Dict[str, Any]:
         item = self.get_backlog_item(item_id)
-        prefs = self.get_preferences()
         prio_cn = {"low": "低", "normal": "中", "high": "高", "urgent": "紧急"}.get(item["priority"], item["priority"])
         tags_str = " / ".join(item["tags"]) if item["tags"] else "未分类"
-        approval_clause = (
-            "（先只读调研并汇总《修改前说明》向我报批，未经我明确同意不得直接改代码）"
-            if prefs.get("requireApprovalBeforeEdit", True)
-            else ""
-        )
+        is_bug = item.get("itemType") == "bug"
+        kind_cn = "Bug 缺陷单" if is_bug else "需求单"
+        action_verb = "排查并修复" if is_bug else "开始实现并交付"
+        if require_approval:
+            approval_clause = "（本次需先只读调研并汇总《修改前说明》向我报批，未经我明确同意不得直接改代码）"
+        else:
+            approval_clause = f"（该{kind_cn}已在需求池定稿，本次派发即维护者明确批准直接开始实现，免二次确认）"
         lines = [
-            f"请从需求池提取需求单 **{item['id']}：《{item['title']}》** 并开始推进{approval_clause}：",
+            f"请从需求池提取{kind_cn} **{item['id']}：《{item['title']}》** 并直接{action_verb}{approval_clause}：",
             "",
-            f"- **需求编号**：`{item['id']}`",
+            f"- **单号**：`{item['id']}`（{'Bug 缺陷' if is_bug else '功能需求'}）",
             f"- **优先级**：{prio_cn}",
             f"- **关联标签**：{tags_str}",
         ]
@@ -3840,15 +4504,32 @@ class TeamStore:
         if item.get("projectName"):
             lines.append(f"- **目标项目**：{item['projectName']}")
         if item["description"]:
-            lines.append("- **详细需求与上下文**：")
+            lines.append("- **问题现象 / 详细上下文**：" if is_bug else "- **详细需求与上下文**：")
             lines.append(item["description"])
+        if item.get("reproSteps"):
+            lines.append("- **复现步骤与期望/实际表现**：")
+            lines.append(item["reproSteps"])
+        if item.get("attachments"):
+            lines.append("- **关联截图 / 附件**（可用 `read_file` 直接查看图片细节）：")
+            for att in item["attachments"]:
+                lines.append(f"  - [{att['name']}]({att['uri'] or att['path']}) (`{att['path']}`)")
         if item["notes"]:
             lines.append(f"- **备注**：{item['notes']}")
         clean_extra = (extra_instruction or "").strip()
         if clean_extra:
             lines.append(f"- **本次补充要求**：{clean_extra}")
         lines.append("")
-        lines.append(f"完成交付验收后，请同步将需求单 `{item['id']}` 状态更新为 `done`。")
+        if not require_approval:
+            lines.append(
+                f"> **开工授权（免二次确认）**：本条{kind_cn}已在需求池充分定稿并获我明确批准直接实施，请直接统筹并授权蜂群员工完成调研、编码实现与测试验收，无需停下来提交《修改前说明》等待二次确认（仅当发现严重架构冲突、破坏性变更或无法绕过的未决歧义时才暂停请示）。"
+            )
+            lines.append("")
+        if is_bug:
+            lines.append(
+                f"请复现并定位根因、核对影响范围并补充回归测试，修复验收完成后同步将 `{item['id']}` 状态更新为 `done`。"
+            )
+        else:
+            lines.append(f"完成交付验收后，请同步将需求单 `{item['id']}` 状态更新为 `done`。")
 
         enqueued = self.enqueue_boss_message(
             content="\n".join(lines),
@@ -3874,6 +4555,7 @@ class TeamStore:
         extra_instruction: str = "",
         manager_conversation_id: Optional[str] = None,
         start_new: bool = False,
+        require_approval: bool = False,
     ) -> Dict[str, Any]:
         clean_group = self._normalize_group_name(group_name)
         if not clean_group:
@@ -3886,15 +4568,14 @@ class TeamStore:
         if not open_items:
             raise ValueError(f"分组「{clean_group}」中没有处于待启动（搁置待做 / 已细化可做）状态的需求单。")
 
-        prefs = self.get_preferences()
         prio_map = {"low": "低", "normal": "中", "high": "高", "urgent": "紧急"}
-        approval_clause = (
-            "（先只读调研并汇总统一的《修改前说明》向我报批，未经我明确同意不得直接改代码）"
-            if prefs.get("requireApprovalBeforeEdit", True)
-            else ""
-        )
+        if require_approval:
+            approval_clause = "（本次需先只读调研并汇总统一的《修改前说明》向我报批，未经我明确同意不得直接改代码）"
+        else:
+            approval_clause = "（组内条目均已在需求池定稿，本次派发即维护者明确批准直接开始实现，免二次确认）"
+        has_any_bug = any(it.get("itemType") == "bug" for it in open_items)
         lines = [
-            f"请从需求池提取分组 **【{clean_group}】** 下的全部 {len(open_items)} 条待启动需求单，统筹拆解依赖并安排推进{approval_clause}：",
+            f"请从需求池提取分组 **【{clean_group}】** 下的全部 {len(open_items)} 条待启动条目，统筹拆解依赖并直接推进实现{approval_clause}：",
             "",
         ]
         primary_ws = ""
@@ -3904,9 +4585,17 @@ class TeamStore:
             prio_cn = prio_map.get(it["priority"], it["priority"])
             tags_str = " / ".join(it["tags"]) if it["tags"] else "未分类"
             proj_suffix = f" · 项目：{it['projectName']}" if it.get("projectName") else ""
-            lines.append(f"### {idx}. `{it['id']}` 《{it['title']}》（优先级：{prio_cn} · 标签：{tags_str}{proj_suffix}）")
+            type_tag = "Bug 缺陷" if it.get("itemType") == "bug" else "功能需求"
+            lines.append(
+                f"### {idx}. `{it['id']}` [{type_tag}] 《{it['title']}》（优先级：{prio_cn} · 标签：{tags_str}{proj_suffix}）"
+            )
             if it["description"]:
                 lines.append(it["description"])
+            if it.get("reproSteps"):
+                lines.append(f"- 复现步骤：\n{it['reproSteps']}")
+            if it.get("attachments"):
+                att_links = "、".join(f"[{a['name']}]({a['uri'] or a['path']})" for a in it["attachments"])
+                lines.append(f"- 关联截图（可 `read_file` 查看）：{att_links}")
             if it["notes"]:
                 lines.append(f"- 备注：{it['notes']}")
             lines.append("")
@@ -3915,8 +4604,15 @@ class TeamStore:
         if clean_extra:
             lines.append(f"- **本次补充要求**：{clean_extra}")
             lines.append("")
+        if not require_approval:
+            lines.append(
+                "> **开工授权（免二次确认）**：本组需求/缺陷单均已在需求池充分定稿并获我明确批准直接实施，请直接统筹并授权蜂群员工并行推进实现与测试验收，无需停下来提交《修改前说明》等待二次确认（仅当发现严重架构冲突、破坏性变更或无法绕过的未决歧义时才暂停请示）。"
+            )
+            lines.append("")
         ids_str = "、".join(f"`{it['id']}`" for it in open_items)
-        lines.append(f"各项交付验收完成后，请同步将对应需求单（{ids_str}）状态更新为 `done`。")
+        if has_any_bug:
+            lines.append("注：包含 Bug 缺陷单时请先复现定位根因并补充回归测试。")
+        lines.append(f"各项交付验收完成后，请同步将对应条目（{ids_str}）状态更新为 `done`。")
 
         enqueued = self.enqueue_boss_message(
             content="\n".join(lines),
@@ -3938,6 +4634,1245 @@ class TeamStore:
             "items": dispatched_items,
             "dispatchedCount": len(dispatched_items),
             "outboxItem": enqueued["outboxItem"],
+        }
+
+    # ---- Overnight Serial Auto-Dispatch Queue (DQ-xxx) ----
+
+    @staticmethod
+    def _row_to_dispatch_queue_item(
+        row: sqlite3.Row,
+        *,
+        open_group_counts: Optional[Dict[str, int]] = None,
+        item_lookup: Optional[Dict[str, Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
+        kind = str(row["kind"] or "group")
+        target_ref = str(row["target_ref"] or "")
+        live_count = 0
+        item_type = ""
+        if kind == "group":
+            if open_group_counts is not None:
+                live_count = int(open_group_counts.get(target_ref, 0))
+        else:
+            if item_lookup is not None and target_ref in item_lookup:
+                it = item_lookup[target_ref]
+                item_type = str(it.get("itemType") or "feature")
+                live_count = 1 if it.get("status") in ("backlog", "ready") else 0
+        return {
+            "id": str(row["id"]),
+            "kind": kind,
+            "targetRef": target_ref,
+            "title": str(row["title"] or target_ref),
+            "itemType": item_type,
+            "openItemCount": live_count,
+            "extraInstruction": str(row["extra_instruction"] or ""),
+            "managerConversationId": str(row["manager_conversation_id"] or ""),
+            "startNewManager": bool(row["start_new_manager"]),
+            "requireApproval": bool(row["require_approval"]),
+            "sortOrder": int(row["sort_order"] or 0),
+            "status": str(row["status"] or "queued"),
+            "error": row["error"],
+            "outboxId": int(row["outbox_id"]) if row["outbox_id"] is not None else None,
+            "createdAt": str(row["created_at"]),
+            "updatedAt": str(row["updated_at"]),
+            "dispatchedAt": row["dispatched_at"],
+        }
+
+    def list_dispatch_queue(self, *, include_history: bool = False) -> List[Dict[str, Any]]:
+        all_items = self.list_backlog_items(status="all", include_archived=True)
+        open_group_counts: Dict[str, int] = {}
+        item_lookup: Dict[str, Dict[str, Any]] = {}
+        for it in all_items:
+            item_lookup[str(it["id"])] = it
+            if it.get("status") in ("backlog", "ready"):
+                gn = str(it.get("groupName") or "").strip()
+                if gn:
+                    open_group_counts[gn] = open_group_counts.get(gn, 0) + 1
+
+        with self._connect() as conn:
+            queued_rows = conn.execute(
+                "SELECT * FROM dispatch_queue WHERE status = 'queued' ORDER BY sort_order ASC, created_at ASC, id ASC"
+            ).fetchall()
+            out = [
+                self._row_to_dispatch_queue_item(r, open_group_counts=open_group_counts, item_lookup=item_lookup)
+                for r in queued_rows
+            ]
+            if include_history:
+                hist_rows = conn.execute(
+                    "SELECT * FROM dispatch_queue WHERE status != 'queued' ORDER BY updated_at DESC, id DESC LIMIT 6"
+                ).fetchall()
+                out.extend(
+                    self._row_to_dispatch_queue_item(r, open_group_counts=open_group_counts, item_lookup=item_lookup)
+                    for r in hist_rows
+                )
+            return out
+
+    def enqueue_dispatch_queue(
+        self,
+        *,
+        kind: str,
+        target_ref: str,
+        extra_instruction: str = "",
+        manager_conversation_id: Optional[str] = None,
+        start_new_manager: bool = False,
+        require_approval: bool = False,
+    ) -> Dict[str, Any]:
+        clean_kind = (kind or "").strip().lower()
+        if clean_kind not in ("group", "item"):
+            raise ValueError("kind 必须为 'group' 或 'item'。")
+        clean_ref = (target_ref or "").strip()
+        if not clean_ref:
+            raise ValueError("排队目标不能为空。")
+
+        if clean_kind == "group":
+            clean_ref = self._normalize_group_name(clean_ref)
+            open_items = [
+                it
+                for it in self.list_backlog_items(status="open", include_archived=False)
+                if (it.get("groupName") or "") == clean_ref
+            ]
+            if not open_items:
+                raise ValueError(f"分组「{clean_ref}」中没有处于待启动（搁置待做 / 已细化可做）状态的需求单。")
+            title = f"整组【{clean_ref}】"
+        else:
+            item = self.get_backlog_item(clean_ref)
+            clean_ref = str(item["id"])
+            if item.get("status") not in ("backlog", "ready"):
+                raise ValueError(f"条目 {clean_ref} 当前状态为「{item.get('status')}」，无需加入待启动排队。")
+            title = f"{clean_ref}《{item['title']}》"
+
+        now = utc_now_iso()
+        with self._connect() as conn:
+            dup = conn.execute(
+                "SELECT id FROM dispatch_queue WHERE status = 'queued' AND kind = ? AND target_ref = ? LIMIT 1",
+                (clean_kind, clean_ref),
+            ).fetchone()
+            if dup:
+                raise ValueError(f"{title} 已经在自动派发队列中（{dup['id']}），无需重复添加。")
+            max_row = conn.execute(
+                "SELECT COALESCE(MAX(sort_order), 0) AS mx FROM dispatch_queue WHERE status = 'queued'"
+            ).fetchone()
+            next_sort = int(max_row["mx"] if max_row else 0) + 1
+            qid = self._next_code(conn, "dispatch_queue", "DQ", 3)
+            conn.execute(
+                """
+                INSERT INTO dispatch_queue (
+                    id, kind, target_ref, title, extra_instruction, manager_conversation_id,
+                    start_new_manager, require_approval, sort_order, status,
+                    created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)
+                """,
+                (
+                    qid,
+                    clean_kind,
+                    clean_ref,
+                    title,
+                    (extra_instruction or "").strip(),
+                    (manager_conversation_id or "").strip(),
+                    1 if start_new_manager else 0,
+                    1 if require_approval else 0,
+                    next_sort,
+                    now,
+                    now,
+                ),
+            )
+            row = conn.execute("SELECT * FROM dispatch_queue WHERE id = ?", (qid,)).fetchone()
+
+        entry = self._row_to_dispatch_queue_item(row)
+        return {"entry": entry, "dispatchQueue": self.get_dispatch_queue_state()}
+
+    def remove_dispatch_queue_item(self, queue_id: str) -> Dict[str, Any]:
+        clean_id = (queue_id or "").strip().upper()
+        if not clean_id:
+            raise ValueError("queue_id 不能为空。")
+        now = utc_now_iso()
+        with self._connect() as conn:
+            row = conn.execute("SELECT id FROM dispatch_queue WHERE UPPER(id) = ?", (clean_id,)).fetchone()
+            if not row:
+                raise ValueError(f"未找到排队条目：{clean_id}")
+            real_id = str(row["id"])
+            conn.execute(
+                "UPDATE dispatch_queue SET status = 'cancelled', updated_at = ? WHERE id = ?",
+                (now, real_id),
+            )
+            rem = conn.execute("SELECT COUNT(*) AS cnt FROM dispatch_queue WHERE status = 'queued'").fetchone()
+            if not rem or int(rem["cnt"]) == 0:
+                conn.execute("DELETE FROM settings WHERE key IN ('dispatch_queue_idle_since', 'dispatch_queue_last_reason')")
+        return {"removedId": real_id, "dispatchQueue": self.get_dispatch_queue_state()}
+
+    def reorder_dispatch_queue_item(self, queue_id: str, direction: str) -> Dict[str, Any]:
+        clean_id = (queue_id or "").strip().upper()
+        clean_dir = (direction or "").strip().lower()
+        if clean_dir not in ("up", "down", "top"):
+            raise ValueError("direction 必须为 'up'、'down' 或 'top'。")
+        now = utc_now_iso()
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id, sort_order FROM dispatch_queue WHERE status = 'queued' ORDER BY sort_order ASC, created_at ASC, id ASC"
+            ).fetchall()
+            ids = [str(r["id"]) for r in rows]
+            idx = next((i for i, x in enumerate(ids) if x.upper() == clean_id), -1)
+            if idx < 0:
+                raise ValueError(f"未找到排队中的条目：{clean_id}")
+            if clean_dir == "up" and idx > 0:
+                ids[idx - 1], ids[idx] = ids[idx], ids[idx - 1]
+            elif clean_dir == "down" and idx < len(ids) - 1:
+                ids[idx + 1], ids[idx] = ids[idx], ids[idx + 1]
+            elif clean_dir == "top" and idx > 0:
+                moved = ids.pop(idx)
+                ids.insert(0, moved)
+            for pos, qid in enumerate(ids, start=1):
+                conn.execute(
+                    "UPDATE dispatch_queue SET sort_order = ?, updated_at = ? WHERE id = ?",
+                    (pos, now, qid),
+                )
+        return {"queueId": clean_id, "dispatchQueue": self.get_dispatch_queue_state()}
+
+    def set_dispatch_queue_paused(self, paused: bool) -> Dict[str, Any]:
+        now = utc_now_iso()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO settings (key, value, updated_at) VALUES ('dispatch_queue_paused', ?, ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+                """,
+                ("1" if paused else "0", now),
+            )
+            conn.execute("DELETE FROM settings WHERE key = 'dispatch_queue_idle_since'")
+            reason = "队列已手动暂停" if paused else "队列已恢复，等待当前团队完工后自动接棒"
+            conn.execute(
+                """
+                INSERT INTO settings (key, value, updated_at) VALUES ('dispatch_queue_last_reason', ?, ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+                """,
+                (reason, now),
+            )
+        return {"paused": bool(paused), "dispatchQueue": self.get_dispatch_queue_state()}
+
+    def set_dispatch_queue_options(self, *, require_all_done: Optional[bool] = None) -> Dict[str, Any]:
+        now = utc_now_iso()
+        with self._connect() as conn:
+            if require_all_done is not None:
+                conn.execute(
+                    """
+                    INSERT INTO settings (key, value, updated_at) VALUES ('dispatch_queue_require_all_done', ?, ?)
+                    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+                    """,
+                    ("1" if require_all_done else "0", now),
+                )
+        return {
+            "requireAllDone": self.get_setting("dispatch_queue_require_all_done", "0") == "1",
+            "dispatchQueue": self.get_dispatch_queue_state(),
+        }
+
+    def _execute_dispatch_queue_entry(self, entry: Dict[str, Any]) -> Dict[str, Any]:
+        qid = entry["id"]
+        kind = entry["kind"]
+        target_ref = entry["targetRef"]
+        now = utc_now_iso()
+        try:
+            if kind == "group":
+                res = self.dispatch_backlog_group(
+                    target_ref,
+                    extra_instruction=entry.get("extraInstruction") or "",
+                    manager_conversation_id=entry.get("managerConversationId") or None,
+                    start_new=bool(entry.get("startNewManager")),
+                    require_approval=bool(entry.get("requireApproval")),
+                )
+            else:
+                res = self.dispatch_backlog_item(
+                    target_ref,
+                    extra_instruction=entry.get("extraInstruction") or "",
+                    manager_conversation_id=entry.get("managerConversationId") or None,
+                    start_new=bool(entry.get("startNewManager")),
+                    require_approval=bool(entry.get("requireApproval")),
+                )
+            outbox_id = int((res.get("outboxItem") or {}).get("id") or 0) or None
+            with self._connect() as conn:
+                conn.execute(
+                    """
+                    UPDATE dispatch_queue
+                    SET status = 'dispatched', error = NULL, outbox_id = ?, dispatched_at = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (outbox_id, now, now, qid),
+                )
+                conn.execute("DELETE FROM settings WHERE key = 'dispatch_queue_idle_since'")
+                conn.execute(
+                    """
+                    INSERT INTO settings (key, value, updated_at) VALUES ('dispatch_queue_last_reason', ?, ?)
+                    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+                    """,
+                    (f"已自动接棒派发：{entry['title']}", now),
+                )
+            return {"dispatched": True, "entryId": qid, "result": res}
+        except ValueError as exc:
+            # Target group/item no longer has open items (e.g. manually completed or dispatched earlier)
+            with self._connect() as conn:
+                conn.execute(
+                    "UPDATE dispatch_queue SET status = 'cancelled', error = ?, updated_at = ? WHERE id = ?",
+                    (str(exc), now, qid),
+                )
+                conn.execute("DELETE FROM settings WHERE key = 'dispatch_queue_idle_since'")
+            return {"dispatched": False, "skipped": True, "entryId": qid, "error": str(exc)}
+        except Exception as exc:
+            with self._connect() as conn:
+                conn.execute(
+                    "UPDATE dispatch_queue SET status = 'failed', error = ?, updated_at = ? WHERE id = ?",
+                    (str(exc), now, qid),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO settings (key, value, updated_at) VALUES ('dispatch_queue_paused', '1', ?)
+                    ON CONFLICT(key) DO UPDATE SET value = '1', updated_at = excluded.updated_at
+                    """,
+                    (now,),
+                )
+                conn.execute("DELETE FROM settings WHERE key = 'dispatch_queue_idle_since'")
+                conn.execute(
+                    """
+                    INSERT INTO settings (key, value, updated_at) VALUES ('dispatch_queue_last_reason', ?, ?)
+                    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+                    """,
+                    (f"派发 {entry['title']} 异常，队列已自动暂停：{exc}", now),
+                )
+            return {"dispatched": False, "failed": True, "entryId": qid, "error": str(exc)}
+
+    def dispatch_queue_item_now(self, queue_id: str) -> Dict[str, Any]:
+        clean_id = (queue_id or "").strip().upper()
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM dispatch_queue WHERE UPPER(id) = ? AND status = 'queued'",
+                (clean_id,),
+            ).fetchone()
+            if not row:
+                raise ValueError(f"未找到排队中的条目：{clean_id}")
+            entry = self._row_to_dispatch_queue_item(row)
+        exec_res = self._execute_dispatch_queue_entry(entry)
+        if not exec_res.get("dispatched"):
+            raise ValueError(exec_res.get("error") or f"立即派发 {clean_id} 失败")
+        return {
+            "dispatchedEntry": entry,
+            "result": exec_res["result"],
+            "dispatchQueue": self.get_dispatch_queue_state(),
+        }
+
+    def evaluate_team_idle_for_queue(self) -> Dict[str, Any]:
+        """Evaluate whether Chief Manager, swarm workers, and clones are all cleanly idle & unblocked."""
+        with self._connect() as conn:
+            pending_mgr = conn.execute(
+                """
+                SELECT COUNT(*) AS cnt FROM boss_outbox
+                WHERE status IN ('pending', 'processing')
+                  AND COALESCE(channel, 'manager') = 'manager'
+                  AND action NOT IN ('delete_session', 'set_archived', 'restart_bridge')
+                """
+            ).fetchone()
+            pending_mgr_cnt = int(pending_mgr["cnt"]) if pending_mgr else 0
+
+        if pending_mgr_cnt > 0:
+            return {
+                "ready": False,
+                "blocked": False,
+                "reason": f"尚有 {pending_mgr_cnt} 条直聊指令正在投递给总控",
+            }
+
+        mgr_chat = self.get_manager_chat(message_limit=1, transcript_limit=10)
+        active_mgr = mgr_chat.get("manager")
+        active_mgr_cid = str((active_mgr or {}).get("conversationId") or "")
+        is_running = bool(mgr_chat.get("isRunning"))
+        mgr_phase = str(mgr_chat.get("managerPhase") or "idle")
+        mgr_bg_tasks = mgr_chat.get("activeBackgroundTasks") or []
+        swarm = mgr_chat.get("swarm") or {}
+        working_workers = int(swarm.get("workingCount") or 0)
+        working_clones = int(swarm.get("workingCloneCount") or 0)
+
+        wait_perm_mgr = bool((mgr_chat.get("waitingPermission") or {}).get("likelyWaitingPermission"))
+        wait_perm_workers = len(mgr_chat.get("workerWaitingPermissions") or [])
+        perm_total = (1 if wait_perm_mgr else 0) + wait_perm_workers
+
+        with self._connect() as conn:
+            emp_rows = conn.execute(
+                "SELECT status FROM employees WHERE status != 'dismissed'"
+            ).fetchall()
+            task_rows = conn.execute(
+                "SELECT status FROM tasks WHERE status IN ('waiting_approval', 'blocked')"
+            ).fetchall()
+            if active_mgr_cid:
+                in_prog_row = conn.execute(
+                    "SELECT COUNT(*) AS cnt FROM backlog_items WHERE status = 'in_progress' AND (dispatched_manager_id = ? OR dispatched_manager_id = '')",
+                    (active_mgr_cid,),
+                ).fetchone()
+            else:
+                in_prog_row = conn.execute(
+                    "SELECT COUNT(*) AS cnt FROM backlog_items WHERE status = 'in_progress'"
+                ).fetchone()
+        in_prog_cnt = int(in_prog_row["cnt"]) if in_prog_row else 0
+        require_all_done = self.get_setting("dispatch_queue_require_all_done", "0") == "1"
+
+        sql_working = sum(1 for r in emp_rows if str(r["status"]) == "working")
+        sql_wait = sum(1 for r in emp_rows if str(r["status"]) == "waiting_approval") + sum(
+            1 for r in task_rows if str(r["status"]) == "waiting_approval"
+        )
+        sql_blocked = sum(1 for r in emp_rows if str(r["status"]) == "blocked") + sum(
+            1 for r in task_rows if str(r["status"]) == "blocked"
+        )
+
+        if perm_total > 0 or sql_wait > 0 or sql_blocked > 0:
+            parts = []
+            if perm_total > 0:
+                parts.append(f"{perm_total} 项权限确认")
+            if sql_wait > 0:
+                parts.append(f"{sql_wait} 项待审批")
+            if sql_blocked > 0:
+                parts.append(f"{sql_blocked} 项阻塞")
+            return {
+                "ready": False,
+                "blocked": True,
+                "inProgressCount": in_prog_cnt,
+                "requireAllDone": require_all_done,
+                "reason": f"检测到卡点（{' / '.join(parts)}），队列已自动暂缓等待处理",
+            }
+
+        if mgr_bg_tasks:
+            bg_title = str((mgr_bg_tasks[-1] or {}).get("title") or "后台构建/测试/打包")
+            return {
+                "ready": False,
+                "blocked": False,
+                "inProgressCount": in_prog_cnt,
+                "requireAllDone": require_all_done,
+                "reason": f"等待总控后台任务结束：{_truncate(bg_title, 48)}",
+            }
+
+        if is_running or mgr_phase == "thinking":
+            return {
+                "ready": False,
+                "blocked": False,
+                "inProgressCount": in_prog_cnt,
+                "requireAllDone": require_all_done,
+                "reason": "最高管理员正在思考与调度中",
+            }
+
+        eff_working = max(working_workers, sql_working)
+        if eff_working > 0 or working_clones > 0 or mgr_phase != "idle":
+            clone_note = f"、{working_clones} 个分身" if working_clones > 0 else ""
+            return {
+                "ready": False,
+                "blocked": False,
+                "inProgressCount": in_prog_cnt,
+                "requireAllDone": require_all_done,
+                "reason": f"等待当前团队完工（{eff_working} 位员工{clone_note}工作中）",
+            }
+
+        if active_mgr and str(active_mgr.get("runState") or "") == "RUN_STATE_RUNNING":
+            return {
+                "ready": False,
+                "blocked": False,
+                "inProgressCount": in_prog_cnt,
+                "requireAllDone": require_all_done,
+                "reason": "最高管理员仍在运行中",
+            }
+
+        if require_all_done and in_prog_cnt > 0:
+            return {
+                "ready": False,
+                "blocked": False,
+                "inProgressCount": in_prog_cnt,
+                "requireAllDone": True,
+                "reason": f"严格模式：等待 {in_prog_cnt} 条推进中需求单标为已完成（done）",
+            }
+
+        return {
+            "ready": True,
+            "blocked": False,
+            "inProgressCount": in_prog_cnt,
+            "requireAllDone": require_all_done,
+            "reason": "总控与蜂群全员已空闲",
+        }
+
+    def tick_dispatch_queue(
+        self,
+        *,
+        debounce_seconds: Optional[float] = None,
+        now_dt: Optional[datetime] = None,
+    ) -> Dict[str, Any]:
+        """Background bridge tick: continuously tracks team_idle_since and safely dispatches next queued item."""
+        queued = self.list_dispatch_queue(include_history=False)
+        now_obj = now_dt if now_dt is not None else datetime.now(timezone.utc)
+        now_iso = now_obj.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        def _set_meta(idle_since: Optional[str], reason: str, *, touch_idle: bool = True) -> None:
+            with self._connect() as conn:
+                if touch_idle:
+                    if idle_since is None:
+                        conn.execute("DELETE FROM settings WHERE key = 'dispatch_queue_idle_since'")
+                    else:
+                        conn.execute(
+                            """
+                            INSERT INTO settings (key, value, updated_at) VALUES ('dispatch_queue_idle_since', ?, ?)
+                            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+                            """,
+                            (idle_since, now_iso),
+                        )
+                if reason:
+                    conn.execute(
+                        """
+                        INSERT INTO settings (key, value, updated_at) VALUES ('dispatch_queue_last_reason', ?, ?)
+                        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+                        """,
+                        (reason, now_iso),
+                    )
+                else:
+                    conn.execute("DELETE FROM settings WHERE key = 'dispatch_queue_last_reason'")
+
+        # Always evaluate live idle status so team_idle_since stays accurate even before items are queued
+        ev = self.evaluate_team_idle_for_queue()
+        idle_since_raw = self.get_setting("dispatch_queue_idle_since", "")
+        idle_since_dt = _parse_iso(idle_since_raw) if idle_since_raw else None
+
+        if not ev["ready"]:
+            _set_meta(None, ev["reason"] if queued else "")
+            if not queued:
+                return {"dispatched": False, "status": "empty"}
+            if self.get_setting("dispatch_queue_paused", "0") == "1":
+                _set_meta(None, "队列已手动暂停", touch_idle=False)
+                return {"dispatched": False, "status": "paused"}
+            return {
+                "dispatched": False,
+                "status": "blocked" if ev["blocked"] else "busy",
+                "reason": ev["reason"],
+            }
+
+        # Team is genuinely idle & zero active background tasks -> preserve/start continuous idle clock
+        if idle_since_dt is None:
+            idle_since_raw = now_iso
+            idle_since_dt = now_obj
+            _set_meta(idle_since_raw, "" if not queued else ev["reason"])
+
+        if not queued:
+            _set_meta(idle_since_raw, "", touch_idle=False)
+            return {"dispatched": False, "status": "empty"}
+
+        if self.get_setting("dispatch_queue_paused", "0") == "1":
+            _set_meta(None, "队列已手动暂停")
+            return {"dispatched": False, "status": "paused"}
+
+        in_prog_cnt = int(ev.get("inProgressCount") or 0)
+        if debounce_seconds is not None:
+            req_debounce = max(0.0, float(debounce_seconds))
+        elif in_prog_cnt > 0:
+            req_debounce = DISPATCH_QUEUE_IN_PROGRESS_DEBOUNCE_SECONDS
+        else:
+            req_debounce = DISPATCH_QUEUE_IDLE_DEBOUNCE_SECONDS
+
+        elapsed = max(0.0, (now_obj - idle_since_dt).total_seconds())
+        if elapsed < req_debounce:
+            if in_prog_cnt > 0 and debounce_seconds is None:
+                reason = f"尚有 {in_prog_cnt} 条推进中需求未标完成，延长防抖确认中（{int(elapsed)}/{int(req_debounce)}s）"
+            else:
+                reason = f"全员已空闲，防抖确认中（{int(elapsed)}/{int(req_debounce)}s）"
+            _set_meta(idle_since_raw, reason)
+            return {"dispatched": False, "status": "debouncing", "elapsedSec": elapsed, "reason": reason}
+
+        next_entry = queued[0]
+        exec_res = self._execute_dispatch_queue_entry(next_entry)
+        return {
+            "dispatched": bool(exec_res.get("dispatched")),
+            "status": "dispatched" if exec_res.get("dispatched") else ("skipped" if exec_res.get("skipped") else "failed"),
+            "entry": next_entry,
+            "error": exec_res.get("error"),
+        }
+
+    def get_dispatch_queue_state(
+        self,
+        *,
+        precomputed_busy: Optional[bool] = None,
+        precomputed_blocked: Optional[bool] = None,
+        precomputed_reason: Optional[str] = None,
+        precomputed_in_progress: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        all_q = self.list_dispatch_queue(include_history=True)
+        queued = [x for x in all_q if x["status"] == "queued"]
+        recent = [x for x in all_q if x["status"] != "queued"][:5]
+        paused = self.get_setting("dispatch_queue_paused", "0") == "1"
+        require_all_done = self.get_setting("dispatch_queue_require_all_done", "0") == "1"
+        idle_since = self.get_setting("dispatch_queue_idle_since", "")
+        last_reason = self.get_setting("dispatch_queue_last_reason", "")
+
+        if precomputed_busy is None or precomputed_blocked is None:
+            ev = self.evaluate_team_idle_for_queue()
+            team_busy = not ev["ready"]
+            blocked = bool(ev["blocked"])
+            live_reason = ev["reason"]
+            in_prog_cnt = int(ev.get("inProgressCount") or 0)
+        else:
+            team_busy = bool(precomputed_busy)
+            blocked = bool(precomputed_blocked)
+            live_reason = precomputed_reason or ""
+            in_prog_cnt = int(precomputed_in_progress or 0)
+
+        if not queued:
+            eff_reason = last_reason or ""
+        elif paused:
+            eff_reason = "队列已手动暂停"
+        elif blocked:
+            eff_reason = live_reason or last_reason or "检测到待审批/阻塞卡点，队列已自动暂缓"
+        else:
+            eff_reason = last_reason or live_reason or "等待当前团队完工后自动接棒"
+
+        eff_debounce = (
+            int(DISPATCH_QUEUE_IN_PROGRESS_DEBOUNCE_SECONDS)
+            if (in_prog_cnt > 0 and not require_all_done)
+            else int(DISPATCH_QUEUE_IDLE_DEBOUNCE_SECONDS)
+        )
+
+        return {
+            "paused": paused,
+            "requireAllDone": require_all_done,
+            "queuedCount": len(queued),
+            "inProgressCount": in_prog_cnt,
+            "items": queued,
+            "recentHistory": recent,
+            "idleSince": idle_since,
+            "debounceSeconds": eff_debounce,
+            "statusReason": eff_reason,
+            "teamBusy": team_busy,
+            "blocked": blocked,
+        }
+
+    # ---- Manager Handover / Context Succession System (HO-xxx) ----
+
+    @staticmethod
+    def _normalize_handover_roster(raw: Any) -> List[Dict[str, str]]:
+        if not isinstance(raw, list):
+            return []
+        out: List[Dict[str, str]] = []
+        seen: Set[str] = set()
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            swarm_name = str(item.get("swarmName") or item.get("swarm_name") or "").strip()
+            name = str(item.get("name") or swarm_name).strip()
+            if not name:
+                continue
+            key = (swarm_name or name).lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(
+                {
+                    "name": name,
+                    "swarmName": swarm_name,
+                    "roleTitle": str(item.get("roleTitle") or item.get("role_title") or "").strip(),
+                    "department": str(item.get("department") or "").strip(),
+                    "workspaceMode": str(item.get("workspaceMode") or item.get("workspace_mode") or "inherit").strip(),
+                    "summary": _truncate(str(item.get("summary") or item.get("currentActivity") or "").strip(), 140),
+                    "sourceTranscriptPath": str(
+                        item.get("sourceTranscriptPath") or item.get("source_transcript_path") or ""
+                    ).strip(),
+                }
+            )
+            if len(out) >= 24:
+                break
+        return out
+
+    def _row_to_handover(self, row: sqlite3.Row) -> Dict[str, Any]:
+        try:
+            raw_roster = json.loads(row["roster_snapshot_json"] or "[]")
+        except json.JSONDecodeError:
+            raw_roster = []
+        roster = self._normalize_handover_roster(raw_roster)
+        tpath = str(row["source_transcript_path"] or "")
+        bpath = str(row["source_board_path"] or "")
+        return {
+            "id": str(row["id"]),
+            "title": str(row["title"]),
+            "sourceManagerId": str(row["source_manager_id"] or ""),
+            "sourceManagerTitle": str(row["source_manager_title"] or ""),
+            "projectName": str(row["project_name"] or ""),
+            "workspacePath": str(row["workspace_path"] or ""),
+            "summaryMarkdown": str(row["summary_markdown"] or ""),
+            "rosterSnapshot": roster,
+            "sourceTranscriptPath": tpath,
+            "sourceBoardPath": bpath,
+            "hasLocalLogs": bool((tpath and Path(tpath).is_file()) or (bpath and Path(bpath).is_file())),
+            "generationMode": str(row["generation_mode"] or "auto"),
+            "createdAt": str(row["created_at"]),
+            "updatedAt": str(row["updated_at"]),
+        }
+
+    def _fetch_all_handovers_in_conn(self, conn: sqlite3.Connection) -> List[Dict[str, Any]]:
+        rows = conn.execute("SELECT * FROM handovers ORDER BY updated_at DESC, id DESC").fetchall()
+        return [self._row_to_handover(r) for r in rows]
+
+    def _write_handovers_backup(self, items: List[Dict[str, Any]]) -> None:
+        self._write_json_atomic(
+            self.handovers_backup_path,
+            {"updatedAt": utc_now_iso(), "handovers": items},
+        )
+
+    def _ensure_handovers_hydrated(self, conn: sqlite3.Connection) -> None:
+        cnt_row = conn.execute("SELECT COUNT(*) AS cnt FROM handovers").fetchone()
+        if cnt_row and int(cnt_row["cnt"]) > 0:
+            return
+        if self.handovers_backup_path is None:
+            return
+        backup = self._read_json_file(self.handovers_backup_path)
+        if not isinstance(backup, dict):
+            return
+        raw_list = backup.get("handovers")
+        if not isinstance(raw_list, list):
+            return
+        now = utc_now_iso()
+        for ho in raw_list:
+            if not isinstance(ho, dict):
+                continue
+            hid = str(ho.get("id") or "").strip()
+            title = str(ho.get("title") or "").strip()
+            if not hid or not title:
+                continue
+            roster = self._normalize_handover_roster(ho.get("rosterSnapshot"))
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO handovers (
+                    id, title, source_manager_id, source_manager_title,
+                    project_name, workspace_path, summary_markdown,
+                    roster_snapshot_json, source_transcript_path, source_board_path,
+                    generation_mode, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    hid,
+                    title,
+                    str(ho.get("sourceManagerId") or "").strip(),
+                    str(ho.get("sourceManagerTitle") or "").strip(),
+                    str(ho.get("projectName") or "").strip(),
+                    str(ho.get("workspacePath") or "").strip(),
+                    str(ho.get("summaryMarkdown") or "").strip(),
+                    json.dumps(roster, ensure_ascii=False),
+                    str(ho.get("sourceTranscriptPath") or "").strip(),
+                    str(ho.get("sourceBoardPath") or "").strip(),
+                    str(ho.get("generationMode") or "auto").strip(),
+                    str(ho.get("createdAt") or now),
+                    str(ho.get("updatedAt") or now),
+                ),
+            )
+
+    def list_handovers(self, *, project: Optional[str] = None) -> List[Dict[str, Any]]:
+        with self._connect() as conn:
+            self._ensure_handovers_hydrated(conn)
+            items = self._fetch_all_handovers_in_conn(conn)
+        clean_proj = (project or "").strip().lower()
+        if clean_proj:
+            items = [
+                h
+                for h in items
+                if clean_proj in (h["projectName"] or "").lower()
+                or clean_proj in (h["workspacePath"] or "").lower()
+            ]
+        return items
+
+    def get_handover(self, handover_id: str) -> Dict[str, Any]:
+        clean = (handover_id or "").strip()
+        if not clean:
+            raise ValueError("交接档案编号不能为空。")
+        with self._connect() as conn:
+            self._ensure_handovers_hydrated(conn)
+            row = conn.execute(
+                "SELECT * FROM handovers WHERE UPPER(id) = UPPER(?)", (clean,)
+            ).fetchone()
+            if not row:
+                raise ValueError(f"未找到交接档案：{clean}")
+            return self._row_to_handover(row)
+
+    def save_handover(
+        self,
+        *,
+        title: str,
+        summary_markdown: str,
+        handover_id: Optional[str] = None,
+        source_manager_id: str = "",
+        source_manager_title: str = "",
+        project_name: str = "",
+        workspace_path: str = "",
+        roster_snapshot: Any = None,
+        source_transcript_path: str = "",
+        source_board_path: str = "",
+        generation_mode: str = "manual",
+    ) -> Dict[str, Any]:
+        clean_title = (title or "").strip()
+        clean_md = (summary_markdown or "").strip()
+        if not clean_title and not clean_md:
+            raise ValueError("交接档案标题和正文不能同时为空。")
+        if not clean_title:
+            clean_title = _truncate(clean_md.splitlines()[0].lstrip("#").strip(), 48) or "总控交接档案"
+
+        clean_ws = (workspace_path or "").strip()
+        clean_proj = (project_name or "").strip() or (Path(clean_ws).name if clean_ws else "")
+        clean_src_id = (source_manager_id or "").strip()
+        clean_src_title = (source_manager_title or "").strip()
+        clean_tpath = (source_transcript_path or "").strip()
+        clean_bpath = (source_board_path or "").strip()
+        clean_mode = (generation_mode or "manual").strip().lower()
+        if clean_mode not in ("auto", "ai_summary", "manual"):
+            clean_mode = "manual"
+
+        # Auto-enrich source paths & roster if source_manager_id was provided without them
+        if clean_src_id and (not clean_tpath or not clean_bpath or not roster_snapshot):
+            with self._connect() as conn:
+                mrow = conn.execute(
+                    "SELECT * FROM manager_sessions WHERE conversation_id = ?", (clean_src_id,)
+                ).fetchone()
+            if mrow:
+                mobj = self._row_to_manager(mrow)
+                if not clean_src_title:
+                    clean_src_title = mobj["title"]
+                if not clean_ws and mobj["workspacePath"]:
+                    clean_ws = mobj["workspacePath"]
+                    if not clean_proj:
+                        clean_proj = Path(clean_ws).name
+                if not clean_tpath and mobj.get("transcriptPath"):
+                    clean_tpath = str(mobj["transcriptPath"])
+            tp = discover_transcript_path(clean_src_id, clean_tpath or None)
+            if tp and not clean_tpath:
+                clean_tpath = str(tp)
+            sdir = discover_swarm_dir(clean_src_id, clean_tpath or None)
+            if sdir and not clean_bpath and (sdir / "board.jsonl").is_file():
+                clean_bpath = str(sdir / "board.jsonl")
+            if not roster_snapshot:
+                roster_snapshot = self._collect_manager_roster_snapshot(clean_src_id, clean_tpath, clean_ws)
+
+        norm_roster = self._normalize_handover_roster(roster_snapshot)
+        now = utc_now_iso()
+        clean_hid = (handover_id or "").strip()
+
+        with self._connect() as conn:
+            self._ensure_handovers_hydrated(conn)
+            existing = (
+                conn.execute("SELECT * FROM handovers WHERE UPPER(id) = UPPER(?)", (clean_hid,)).fetchone()
+                if clean_hid
+                else None
+            )
+            if existing:
+                hid = str(existing["id"])
+                conn.execute(
+                    """
+                    UPDATE handovers
+                    SET title = ?,
+                        source_manager_id = CASE WHEN ? != '' THEN ? ELSE source_manager_id END,
+                        source_manager_title = CASE WHEN ? != '' THEN ? ELSE source_manager_title END,
+                        project_name = CASE WHEN ? != '' THEN ? ELSE project_name END,
+                        workspace_path = CASE WHEN ? != '' THEN ? ELSE workspace_path END,
+                        summary_markdown = ?,
+                        roster_snapshot_json = CASE WHEN ? != '[]' THEN ? ELSE roster_snapshot_json END,
+                        source_transcript_path = CASE WHEN ? != '' THEN ? ELSE source_transcript_path END,
+                        source_board_path = CASE WHEN ? != '' THEN ? ELSE source_board_path END,
+                        generation_mode = ?,
+                        updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        clean_title,
+                        clean_src_id,
+                        clean_src_id,
+                        clean_src_title,
+                        clean_src_title,
+                        clean_proj,
+                        clean_proj,
+                        clean_ws,
+                        clean_ws,
+                        clean_md,
+                        json.dumps(norm_roster, ensure_ascii=False),
+                        json.dumps(norm_roster, ensure_ascii=False),
+                        clean_tpath,
+                        clean_tpath,
+                        clean_bpath,
+                        clean_bpath,
+                        clean_mode,
+                        now,
+                        hid,
+                    ),
+                )
+            else:
+                hid = clean_hid or self._next_code(conn, "handovers", "HO", 3)
+                conn.execute(
+                    """
+                    INSERT INTO handovers (
+                        id, title, source_manager_id, source_manager_title,
+                        project_name, workspace_path, summary_markdown,
+                        roster_snapshot_json, source_transcript_path, source_board_path,
+                        generation_mode, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        hid,
+                        clean_title,
+                        clean_src_id,
+                        clean_src_title,
+                        clean_proj,
+                        clean_ws,
+                        clean_md,
+                        json.dumps(norm_roster, ensure_ascii=False),
+                        clean_tpath,
+                        clean_bpath,
+                        clean_mode,
+                        now,
+                        now,
+                    ),
+                )
+            row = conn.execute("SELECT * FROM handovers WHERE id = ?", (hid,)).fetchone()
+            all_hos = self._fetch_all_handovers_in_conn(conn)
+            saved = self._row_to_handover(row)
+
+        self._write_handovers_backup(all_hos)
+        return {"handover": saved}
+
+    def delete_handover(self, handover_id: str) -> Dict[str, Any]:
+        clean = (handover_id or "").strip()
+        if not clean:
+            raise ValueError("交接档案编号不能为空。")
+        with self._connect() as conn:
+            self._ensure_handovers_hydrated(conn)
+            row = conn.execute(
+                "SELECT id FROM handovers WHERE UPPER(id) = UPPER(?)", (clean,)
+            ).fetchone()
+            if not row:
+                raise ValueError(f"未找到交接档案：{clean}")
+            target_id = str(row["id"])
+            conn.execute("DELETE FROM handovers WHERE id = ?", (target_id,))
+            all_hos = self._fetch_all_handovers_in_conn(conn)
+        self._write_handovers_backup(all_hos)
+        return {"deletedId": target_id}
+
+    def _collect_manager_roster_snapshot(
+        self,
+        manager_cid: str,
+        transcript_path: Optional[str] = None,
+        workspace_path: str = "",
+    ) -> List[Dict[str, str]]:
+        swarm_state = parse_swarm_state(
+            manager_cid,
+            transcript_path=transcript_path,
+            board_limit=160,
+        )
+        role_templates = self.list_role_templates(workspace_path or None)
+        roster: List[Dict[str, str]] = []
+        posts = swarm_state.get("posts") or []
+        for sm in swarm_state.get("members") or []:
+            if sm.get("killed") or sm.get("isHelper") or sm.get("isClone"):
+                continue
+            s_name = sm["swarmName"]
+            low = s_name.lower()
+            related = [
+                p for p in posts
+                if p["agent"].lower() == low or low in p.get("mentions", [])
+            ]
+            prof = self._infer_swarm_employee_profile(
+                s_name, False, sm["role"], related, sm["avatarColor"], role_templates=role_templates
+            )
+            clean_nick = re.sub(rf"\s*\({re.escape(s_name)}\)\s*$", "", str(prof["displayName"] or "")).strip() or s_name
+            last_note = sm.get("currentActivity") or (related[-1]["text"] if related else "")
+            roster.append(
+                {
+                    "name": clean_nick,
+                    "swarmName": s_name,
+                    "roleTitle": prof["roleTitle"],
+                    "department": prof["department"],
+                    "workspaceMode": str(sm.get("workspaceMode") or "inherit"),
+                    "summary": _truncate(re.sub(r"\s+", " ", str(last_note or "")).strip(), 120),
+                    "sourceTranscriptPath": str(sm.get("transcriptPath") or "").strip(),
+                }
+            )
+        return self._normalize_handover_roster(roster)
+
+    def extract_handover_draft(
+        self,
+        manager_conversation_id: Optional[str] = None,
+        *,
+        save_immediately: bool = False,
+    ) -> Dict[str, Any]:
+        target_cid = (manager_conversation_id or "").strip() or (self.get_active_manager_id() or "")
+        mgr_obj: Optional[Dict[str, Any]] = None
+        if target_cid:
+            with self._connect() as conn:
+                row = conn.execute(
+                    "SELECT * FROM manager_sessions WHERE conversation_id = ?", (target_cid,)
+                ).fetchone()
+                if row:
+                    mgr_obj = self._row_to_manager(row)
+
+        src_title = (mgr_obj["title"] if mgr_obj else "") or DEFAULT_MANAGER_TITLE
+        ws_path = (mgr_obj["workspacePath"] if mgr_obj else "") or str(self.get_preferences().get("defaultWorkspacePath") or "")
+        proj_name = Path(ws_path).name if ws_path else ""
+        tpath = discover_transcript_path(target_cid, mgr_obj.get("transcriptPath") if mgr_obj else None) if target_cid else None
+        tpath_str = str(tpath) if tpath and tpath.is_file() else ""
+        sdir = discover_swarm_dir(target_cid, tpath_str or None) if target_cid else None
+        bpath_str = str(sdir / "board.jsonl") if (sdir and (sdir / "board.jsonl").is_file()) else ""
+
+        roster = self._collect_manager_roster_snapshot(target_cid, tpath_str or None, ws_path) if target_cid else []
+        parsed_chat = parse_manager_chat_transcript(tpath, limit=60) if tpath and tpath.is_file() else {"messages": [], "totalSteps": 0}
+        msgs = parsed_chat.get("messages") or []
+        boss_msgs = [m for m in msgs if m.get("role") == "boss" and str(m.get("content") or "").strip()]
+        mgr_msgs = [m for m in msgs if m.get("role") == "manager" and str(m.get("content") or "").strip()]
+
+        open_backlog = self.list_backlog_items(status="open", include_archived=False)
+        if proj_name:
+            proj_backlog = [b for b in open_backlog if (b.get("projectName") or "").lower() == proj_name.lower() or not b.get("projectName")]
+            if proj_backlog:
+                open_backlog = proj_backlog
+
+        date_tag = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        draft_title = f"{src_title} · 上下文交接 ({date_tag})"
+        lines: List[str] = [
+            f"## 1. 项目概况与继任来源",
+            f"- **前任总控**：{src_title}（`{target_cid[:8] if target_cid else '无'}`，累计 {parsed_chat.get('totalSteps', 0)} 步）",
+            f"- **目标项目**：{proj_name or '未指定'}" + (f"（`{ws_path}`）" if ws_path else ""),
+            "",
+            "## 2. 原班团队花名与分工（后续招人请优先沿用）",
+        ]
+        if roster:
+            for r in roster:
+                extra = f" — 近期进展：{r['summary']}" if r.get("summary") else ""
+                lines.append(
+                    f"- **{r['name']}**（`{r['swarmName']}` · {r['roleTitle']} / {r['department']}，ws:`{r['workspaceMode']}`）{extra}"
+                )
+        else:
+            lines.append("- 当前暂无活跃蜂群花名册，后续按项目生效岗位模板招聘即可。")
+
+        lines.extend(["", "## 3. 近期关键用户指令与决策要点"])
+        if boss_msgs:
+            for m in boss_msgs[-8:]:
+                one_line = _truncate(re.sub(r"\s+", " ", str(m["content"])).strip(), 180)
+                lines.append(f"- [{m.get('createdAt', '')[:16]}] {one_line}")
+        else:
+            lines.append("- （暂无解析到近期用户对话记录，可手动补充关键背景。）")
+
+        lines.extend(["", "## 4. 前任总控关键结论与阶段交付"])
+        if mgr_msgs:
+            for m in mgr_msgs[-5:]:
+                snippet = _truncate(re.sub(r"\s+", " ", str(m["content"])).strip(), 260)
+                lines.append(f"- {snippet}")
+        else:
+            lines.append("- （暂无前任总控结论摘要。）")
+
+        lines.extend(["", "## 5. 当前关联待排需求与未修 Bug"])
+        if open_backlog:
+            for b in open_backlog[:10]:
+                tag = "BUG" if b.get("itemType") == "bug" else "REQ"
+                grp = f"【{b['groupName']}】" if b.get("groupName") else ""
+                lines.append(f"- `{b['id']}` [{tag} / {b['priority']}] {grp}{b['title']}")
+            if len(open_backlog) > 10:
+                lines.append(f"- …另有 {len(open_backlog) - 10} 条，可调用 `list_backlog` 随时查阅。")
+        else:
+            lines.append("- 当前无待启动条目。")
+
+        lines.extend(
+            [
+                "",
+                "## 6. 踩坑教训与维护者协作偏好（可在此补充或让老总控深度述职覆盖）",
+                "- 严守项目根目录 `AGENTS.md` / `GEMINI.md` 规范，写代码前先呈报《修改前说明》待明确同意后实施。",
+                "- 交付 HTML 原型或关键文档时附 `[文件名](file:///绝对路径)` 便于控制台一键直开。",
+            ]
+        )
+
+        summary_md = "\n".join(lines)
+        if save_immediately:
+            return self.save_handover(
+                title=draft_title,
+                summary_markdown=summary_md,
+                source_manager_id=target_cid,
+                source_manager_title=src_title,
+                project_name=proj_name,
+                workspace_path=ws_path,
+                roster_snapshot=roster,
+                source_transcript_path=tpath_str,
+                source_board_path=bpath_str,
+                generation_mode="auto",
+            )
+
+        return {
+            "draft": {
+                "title": draft_title,
+                "sourceManagerId": target_cid,
+                "sourceManagerTitle": src_title,
+                "projectName": proj_name,
+                "workspacePath": ws_path,
+                "summaryMarkdown": summary_md,
+                "rosterSnapshot": roster,
+                "sourceTranscriptPath": tpath_str,
+                "sourceBoardPath": bpath_str,
+                "generationMode": "auto",
+            }
+        }
+
+    def request_ai_handover(
+        self,
+        manager_conversation_id: Optional[str] = None,
+        *,
+        extra_focus: str = "",
+    ) -> Dict[str, Any]:
+        target_cid = (manager_conversation_id or "").strip() or (self.get_active_manager_id() or "")
+        if not target_cid:
+            raise ValueError("当前没有可述职的最高管理员会话。")
+        mgr_title = DEFAULT_MANAGER_TITLE
+        ws_path = ""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM manager_sessions WHERE conversation_id = ?", (target_cid,)
+            ).fetchone()
+            if row:
+                mgr_title = str(row["title"] or DEFAULT_MANAGER_TITLE)
+                ws_path = str(row["workspace_path"] or "")
+        proj_name = Path(ws_path).name if ws_path else ""
+        focus_line = f"\n- **用户特别关注**：{extra_focus.strip()}" if (extra_focus or "").strip() else ""
+        prompt = (
+            "我准备启动一位全新的「继任最高管理员」来接替你的上下文（用于上下文瘦身、项目迁移或跨设备继承）。\n"
+            "请不要修改代码、不要拉起新员工，直接将你当前掌握的核心上下文浓缩成一份高密度《总控述职交接报告》，"
+            "然后立即调用 MCP 工具 `save_handover_brief` 将它持久化保存到交接档案库中。\n\n"
+            "交接报告（`summary_markdown`）请精炼覆盖以下 5 个部分（总字数建议 800–2500 字，去掉过程流水账，保留高价值决策）：\n"
+            "1. **项目核心架构与已拍板决策**：不可违背的设计约束、接口边界与近期重大改动；\n"
+            "2. **原班蜂群团队花名与职责边界**：每位核心成员的花名、岗位、代号前缀及各自负责的目录/模块（便于新总控原班延续）；\n"
+            "3. **当前阶段进度与未完事项**：已完成里程碑、进行中或待验证项；\n"
+            "4. **踩过的坑与关键注意事项**：环境限制、易错点、构建/测试要点；\n"
+            "5. **维护者沟通与协作偏好**：我强调过的习惯与禁忌。"
+            f"{focus_line}\n\n"
+            f"调用 `save_handover_brief` 时请传入：`source_manager_id=\"{target_cid}\"`、`source_manager_title=\"{mgr_title}\"`"
+            + (f"、`project_name=\"{proj_name}\"`、`workspace_path=\"{ws_path}\"`" if ws_path else "")
+            + "、`generation_mode=\"ai_summary\"`。落盘完成后只简洁回复生成的 `HO-xxx` 档案编号即可。"
+        )
+        enqueued = self.enqueue_boss_message(
+            content=prompt,
+            target_manager_id=target_cid,
+            start_new=False,
+        )
+        return {
+            "targetManagerId": target_cid,
+            "outboxItem": enqueued["outboxItem"],
+        }
+
+    def launch_successor_manager(
+        self,
+        handover_id: str,
+        *,
+        workspace_path: str = "",
+        project_id: str = "",
+        title: str = "",
+        model: Optional[str] = None,
+        extra_instruction: str = "",
+        archive_source: bool = False,
+        restore_roster: bool = True,
+        roster_swarm_names: Optional[List[str]] = None,
+        auto_archive_successor: Optional[bool] = None,
+    ) -> Dict[str, Any]:
+        ho = self.get_handover(handover_id)
+        prefs = self.get_preferences()
+        eff_ws = (workspace_path or "").strip() or ho.get("workspacePath") or str(prefs.get("defaultWorkspacePath") or "")
+        eff_proj = Path(eff_ws).name if eff_ws else (ho.get("projectName") or "")
+        eff_title = (
+            (title or "").strip()
+            or (f"{eff_proj} 研发总控" if eff_proj else "")
+            or ho.get("sourceManagerTitle")
+            or str(prefs.get("defaultManagerTitle") or DEFAULT_MANAGER_TITLE)
+        )
+
+        body_md = ho["summaryMarkdown"].strip()
+        if len(body_md) > 14000:
+            body_md = body_md[:14000].rstrip() + "\n\n（正文已截断以保持精炼上下文）"
+
+        lines: List[str] = [
+            f"你作为**继任最高管理员**正式接管本团队，以下为你继承的精炼上下文交接档案 **`{ho['id']}`：《{ho['title']}》**（来源前任总控：{ho['sourceManagerTitle'] or '前任总控'}）：",
+            "",
+            body_md,
+            "",
+        ]
+        roster = ho.get("rosterSnapshot") or []
+        selected_roster: List[Dict[str, str]] = []
+        if restore_roster and roster:
+            if roster_swarm_names is not None:
+                allow_set = {str(x).strip().lower() for x in roster_swarm_names if str(x).strip()}
+                selected_roster = [
+                    r
+                    for r in roster
+                    if (r.get("swarmName") or r.get("name") or "").strip().lower() in allow_set
+                ]
+            else:
+                selected_roster = list(roster)
+
+        if selected_roster:
+            lines.append(f"### 原班蜂群团队一键复编清单（共 {len(selected_roster)} 位，请立即复编待命）")
+            lines.append(
+                "由于 Antigravity 原生蜂群按总控会话隔离，为避免新总控丢失团队班底并帮原班员工完成上下文瘦身，"
+                f"请你立刻调用 `swarm(action=\"title\", title=\"{eff_title}\")`，"
+                "然后按下方清单**并行一次性调用 `swarm(action=\"add\", name=\"<原代号>\", workspace=\"inherit\", brief=\"...\")`**（`model` 留空继承）复编全部原班成员："
+            )
+            for r in selected_roster:
+                s_name = (r.get("swarmName") or r.get("name") or "").strip()
+                nick = (r.get("name") or s_name).strip()
+                role_txt = " / ".join(x for x in (r.get("roleTitle"), r.get("department")) if x)
+                sum_txt = f"；近期进展：{r['summary']}" if r.get("summary") else ""
+                tp_raw = str(r.get("sourceTranscriptPath") or "").strip()
+                tp_txt = f"；同机前世只读日志（按需检索，切勿全文读入）：`{tp_raw}`" if (tp_raw and Path(tp_raw).is_file()) else ""
+                lines.append(f"- `{s_name}` | 花名：**{nick}**（{role_txt or '原班成员'}）{sum_txt}{tp_txt}")
+            lines.append("")
+            lines.append("**复编每名员工的 `brief` 必须包含**：")
+            lines.append("1. 首行写明 `花名：<原花名>`、岗位边界与上方交接档案中与其模块相关的核心架构约束/近期成果；")
+            lines.append("2. 明确赋能**主动并行分身机制**：后续接到含 2+ 互不冲突子模块/文件面的任务时，主动调用 `swarm(action=\"add\", name=\"<代号>-sub-<序号>\", fork=\"<代号>\", workspace=\"share\"|\"inherit\", brief=\"...\")` 派生并行分身提速，完工合入主工作区并 `kill` 回收；")
+            lines.append("3. 明确**本次仅做原班复编入职报到**：用 1–2 句话在消息板 `@coordinator` 确认已就位即刻进入 `waiting` 零消耗待命态，**严禁修改任何代码、配置或运行构建/测试命令**。")
+            lines.append("")
+        elif roster:
+            lines.append("### 团队原班花名延续约束")
+            lines.append("后续需要通过 `swarm(action=\"add\")` 招人时，请优先沿用上述原班花名、岗位代号前缀与模块边界，保持团队连续性。")
+            lines.append("")
+
+        local_refs: List[str] = []
+        src_tp = str(ho.get("sourceTranscriptPath") or "").strip()
+        src_bp = str(ho.get("sourceBoardPath") or "").strip()
+        if src_tp and Path(src_tp).is_file():
+            local_refs.append(f"- 前任总控对话日志：`{src_tp}`")
+        if src_bp and Path(src_bp).is_file():
+            local_refs.append(f"- 前任蜂群消息板：`{src_bp}`")
+        if local_refs:
+            lines.append("### 同机只读溯源参考（按需查阅，严禁全文读入）")
+            lines.extend(local_refs)
+            lines.append("仅当上方交接摘要缺少某个具体细节时，再按需检索对应片段，切勿全量读入以免污染新会话上下文。")
+            lines.append("")
+
+        clean_extra = (extra_instruction or "").strip()
+        if clean_extra:
+            lines.append(f"### 本次交接附加指令\n{clean_extra}\n")
+
+        if selected_roster:
+            lines.append(
+                f"请先并行调用 `swarm(action=\"add\")` 完成上述 {len(selected_roster)} 位原班员工的复编入职待命（全员只报到不改码），"
+                "然后用精炼中文向我汇报接班就位情况（简短复述核心项目背景、关键架构约束、已复编花名册与当前首要待办），等待我的下一步指令。"
+            )
+        else:
+            lines.append(
+                "请先用精炼中文确认你已完整接班（简短复述核心项目背景、关键架构约束、原班分工与当前首要待办），**不要立即拉起蜂群员工或修改代码**，等待我的下一步指令。"
+            )
+
+        eff_auto_arch = (
+            bool(auto_archive_successor)
+            if auto_archive_successor is not None
+            else bool(prefs.get("autoArchiveTeamSessions", False))
+        )
+        enqueued = self.enqueue_boss_message(
+            content="\n".join(lines),
+            model=model,
+            start_new=True,
+            title=eff_title,
+            workspace_path=eff_ws,
+            project_id=project_id,
+            auto_archive=eff_auto_arch,
+        )
+        archived_source_outbox = None
+        if archive_source and ho.get("sourceManagerId"):
+            archived_source_outbox = self.enqueue_set_archived(ho["sourceManagerId"], archived=True)
+        return {
+            "handover": ho,
+            "restoredRosterCount": len(selected_roster),
+            "autoArchiveSuccessor": eff_auto_arch,
+            "outboxItem": enqueued["outboxItem"],
+            "archivedSource": archived_source_outbox,
         }
 
     # ---- Tracking / settings ----
@@ -4021,10 +5956,10 @@ class TeamStore:
             rows = conn.execute("SELECT key, value FROM settings").fetchall()
             cfg = {str(r["key"]): str(r["value"]) for r in rows}
             pending_row = conn.execute(
-                "SELECT COUNT(*) AS cnt FROM boss_outbox WHERE status IN ('pending', 'processing') AND action != 'delete_session'"
+                "SELECT COUNT(*) AS cnt FROM boss_outbox WHERE status IN ('pending', 'processing') AND action NOT IN ('delete_session', 'set_archived', 'restart_bridge')"
             ).fetchone()
             failed_row = conn.execute(
-                "SELECT COUNT(*) AS cnt FROM boss_outbox WHERE status = 'failed' AND action != 'delete_session'"
+                "SELECT COUNT(*) AS cnt FROM boss_outbox WHERE status = 'failed' AND action NOT IN ('delete_session', 'set_archived', 'restart_bridge')"
             ).fetchone()
 
         prefs = self.get_preferences()
@@ -4102,6 +6037,8 @@ class TeamStore:
             "modelLabel": get_model_label(model),
             "runState": run_state,
             "source": source,
+            "sidebarArchived": bool(row["sidebar_archived"]) if "sidebar_archived" in keys else False,
+            "desiredArchived": bool(row["desired_archived"]) if "desired_archived" in keys else False,
             "transcriptAvailable": bool(tpath and tpath.is_file()),
             "transcriptPath": str(tpath) if tpath else None,
             "createdAt": str(row["created_at"]),
@@ -4246,11 +6183,15 @@ class TeamStore:
         model: Optional[str] = None,
         title: Optional[str] = None,
         workspace_path: Optional[str] = None,
+        sidebar_archived: Optional[bool] = None,
+        desired_archived: Optional[bool] = None,
     ) -> bool:
         cid = (conversation_id or "").strip()
         if not cid:
             return False
         now = utc_now_iso()
+        arch_val = None if sidebar_archived is None else (1 if sidebar_archived else 0)
+        des_val = None if desired_archived is None else (1 if desired_archived else 0)
         with self._connect() as conn:
             existing = conn.execute(
                 "SELECT 1 FROM manager_sessions WHERE conversation_id = ?", (cid,)
@@ -4265,6 +6206,8 @@ class TeamStore:
                     model = COALESCE(NULLIF(?, ''), model),
                     title = COALESCE(NULLIF(?, ''), title),
                     workspace_path = COALESCE(NULLIF(?, ''), workspace_path),
+                    sidebar_archived = COALESCE(?, sidebar_archived),
+                    desired_archived = COALESCE(?, desired_archived),
                     updated_at = ?
                 WHERE conversation_id = ?
                 """,
@@ -4274,6 +6217,8 @@ class TeamStore:
                     (model or "").strip(),
                     (title or "").strip(),
                     (workspace_path or "").strip(),
+                    arch_val,
+                    des_val,
                     now,
                     cid,
                 ),
@@ -4282,8 +6227,10 @@ class TeamStore:
 
     def _row_to_outbox(self, row: sqlite3.Row) -> Dict[str, Any]:
         keys = row.keys()
+        raw_aa = row["auto_archive"] if "auto_archive" in keys else None
         return {
             "id": int(row["id"]),
+            "channel": str(row["channel"] or "manager") if "channel" in keys else "manager",
             "action": str(row["action"]),
             "targetManagerId": row["target_manager_id"],
             "content": str(row["content"]),
@@ -4291,6 +6238,7 @@ class TeamStore:
             "title": str(row["title"] or ""),
             "workspacePath": str(row["workspace_path"] or "") if "workspace_path" in keys else "",
             "projectId": str(row["project_id"] or "") if "project_id" in keys else "",
+            "autoArchive": None if raw_aa is None else bool(raw_aa),
             "status": str(row["status"]),
             "resolvedManagerId": row["resolved_manager_id"],
             "error": str(row["error"]),
@@ -4303,16 +6251,26 @@ class TeamStore:
         self,
         *,
         content: str,
+        attachments: Any = None,
         model: Optional[str] = None,
         target_manager_id: Optional[str] = None,
         start_new: bool = False,
         title: str = "",
         workspace_path: str = "",
         project_id: str = "",
+        auto_archive: Optional[bool] = None,
     ) -> Dict[str, Any]:
         clean_content = (content or "").strip()
+        norm_atts = self._normalize_backlog_attachments(attachments)
+        if not clean_content and not norm_atts:
+            raise ValueError("消息内容与截图不能同时为空。")
         if not clean_content:
-            raise ValueError("消息内容不能为空。")
+            clean_content = "请查看我附带的截图/图片并结合当前上下文分析处理。"
+        if norm_atts:
+            att_lines = ["", "附带截图/图片（可用 `read_file` 直接查看）："]
+            for a in norm_atts:
+                att_lines.append(f"- [{a['name']}]({a['uri'] or a['path']}) (`{a['path']}`)")
+            clean_content = clean_content + "\n" + "\n".join(att_lines)
         prefs = self.get_preferences()
         if model is not None:
             clean_model = str(model).strip()
@@ -4323,6 +6281,7 @@ class TeamStore:
         clean_title = (title or "").strip()
         clean_ws = (workspace_path or "").strip() or str(prefs.get("defaultWorkspacePath") or "").strip()
         clean_pid = (project_id or "").strip()
+        aa_val = None if auto_archive is None else (1 if auto_archive else 0)
         action = "new_session" if start_new else "send"
         now = utc_now_iso()
 
@@ -4341,8 +6300,8 @@ class TeamStore:
                 """
                 INSERT INTO boss_outbox (
                     action, target_manager_id, content, model, title,
-                    workspace_path, project_id, status, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+                    workspace_path, project_id, auto_archive, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
                 """,
                 (
                     action,
@@ -4352,10 +6311,12 @@ class TeamStore:
                     clean_title,
                     clean_ws,
                     clean_pid,
+                    aa_val,
                     now,
                     now,
                 ),
             )
+            conn.execute("DELETE FROM settings WHERE key = 'dispatch_queue_idle_since'")
             outbox_id = int(cur.lastrowid)
             row = conn.execute("SELECT * FROM boss_outbox WHERE id = ?", (outbox_id,)).fetchone()
             return {"outboxItem": self._row_to_outbox(row)}
@@ -4467,7 +6428,21 @@ class TeamStore:
             updated = conn.execute("SELECT * FROM boss_outbox WHERE id = ?", (item_id,)).fetchone()
             return {"outboxItem": self._row_to_outbox(updated)}
 
-    def list_outbox_items(self, *, limit: int = 30, manager_conversation_id: Optional[str] = None) -> List[Dict[str, Any]]:
+    def list_outbox_items(
+        self,
+        *,
+        limit: int = 30,
+        manager_conversation_id: Optional[str] = None,
+        channel: str = "manager",
+    ) -> List[Dict[str, Any]]:
+        raw_ch = (channel or "").strip()
+        low_ch = raw_ch.lower()
+        if low_ch == "intake":
+            clean_ch = "intake"
+        elif low_ch.startswith("temp:"):
+            clean_ch = raw_ch
+        else:
+            clean_ch = "manager"
         with self._connect() as conn:
             if manager_conversation_id:
                 rows = conn.execute(
@@ -4475,7 +6450,8 @@ class TeamStore:
                     SELECT * FROM (
                         SELECT * FROM boss_outbox
                         WHERE status != 'cancelled'
-                          AND action != 'delete_session'
+                          AND action NOT IN ('delete_session', 'set_archived', 'restart_bridge')
+                          AND COALESCE(NULLIF(channel, ''), 'manager') = ?
                           AND (
                             resolved_manager_id = ?
                             OR target_manager_id = ?
@@ -4484,7 +6460,7 @@ class TeamStore:
                         ORDER BY id DESC LIMIT ?
                     ) sub ORDER BY id ASC
                     """,
-                    (manager_conversation_id, manager_conversation_id, max(1, limit)),
+                    (clean_ch, manager_conversation_id, manager_conversation_id, max(1, limit)),
                 ).fetchall()
             else:
                 rows = conn.execute(
@@ -4492,13 +6468,769 @@ class TeamStore:
                     SELECT * FROM (
                         SELECT * FROM boss_outbox
                         WHERE status != 'cancelled'
-                          AND action != 'delete_session'
+                          AND action NOT IN ('delete_session', 'set_archived', 'restart_bridge')
+                          AND COALESCE(NULLIF(channel, ''), 'manager') = ?
                         ORDER BY id DESC LIMIT ?
                     ) sub ORDER BY id ASC
                     """,
-                    (max(1, limit),),
+                    (clean_ch, max(1, limit)),
                 ).fetchall()
             return [self._row_to_outbox(r) for r in rows]
+
+    # ---- Dedicated Backlog Intake Assistant (isolated from Chief Manager & Swarm) ----
+
+    def get_intake_session(self) -> Optional[Dict[str, Any]]:
+        raw = self.get_setting("intake_session_json")
+        if not raw:
+            return None
+        try:
+            obj = json.loads(raw)
+        except json.JSONDecodeError:
+            return None
+        if not isinstance(obj, dict) or not str(obj.get("conversationId") or "").strip():
+            return None
+        cid = str(obj["conversationId"]).strip()
+        tpath = discover_transcript_path(cid, obj.get("transcriptPath"))
+        mdl = str(obj.get("model") or "").strip()
+        return {
+            "conversationId": cid,
+            "conversationUri": f"conversation://{cid}",
+            "title": str(obj.get("title") or DEFAULT_INTAKE_TITLE),
+            "workspacePath": str(obj.get("workspacePath") or ""),
+            "model": "" if mdl in LEGACY_TIER_ALIASES else mdl,
+            "modelLabel": get_model_label("" if mdl in LEGACY_TIER_ALIASES else mdl),
+            "runState": str(obj.get("runState") or "RUN_STATE_IDLE"),
+            "sidebarArchived": bool(obj.get("sidebarArchived", False)),
+            "desiredArchived": bool(obj.get("desiredArchived", False)),
+            "transcriptPath": str(tpath) if tpath else (str(obj.get("transcriptPath") or "") or None),
+            "createdAt": str(obj.get("createdAt") or ""),
+            "updatedAt": str(obj.get("updatedAt") or ""),
+        }
+
+    def save_intake_session(
+        self,
+        conversation_id: str,
+        *,
+        title: Optional[str] = None,
+        workspace_path: Optional[str] = None,
+        model: Optional[str] = None,
+        run_state: Optional[str] = None,
+        transcript_path: Optional[str] = None,
+        sidebar_archived: Optional[bool] = None,
+        desired_archived: Optional[bool] = None,
+    ) -> Dict[str, Any]:
+        cid = (conversation_id or "").strip()
+        if not cid:
+            raise ValueError("conversation_id 不能为空。")
+        now = utc_now_iso()
+        cur = self.get_intake_session()
+        same = cur is not None and cur["conversationId"] == cid
+        tpath = discover_transcript_path(cid, transcript_path or (cur.get("transcriptPath") if same else None))
+        payload = {
+            "conversationId": cid,
+            "title": (title or "").strip() or (cur["title"] if same else DEFAULT_INTAKE_TITLE),
+            "workspacePath": (
+                workspace_path.strip()
+                if isinstance(workspace_path, str) and workspace_path.strip()
+                else (cur["workspacePath"] if same else "")
+            ),
+            "model": (
+                model.strip()
+                if isinstance(model, str) and model.strip()
+                else (cur["model"] if same else "")
+            ),
+            "runState": (
+                run_state.strip()
+                if isinstance(run_state, str) and run_state.strip()
+                else (cur["runState"] if same else "RUN_STATE_IDLE")
+            ),
+            "sidebarArchived": (
+                bool(sidebar_archived)
+                if sidebar_archived is not None
+                else (bool(cur.get("sidebarArchived", False)) if same else False)
+            ),
+            "desiredArchived": (
+                bool(desired_archived)
+                if desired_archived is not None
+                else (bool(cur.get("desiredArchived", False)) if same else False)
+            ),
+            "transcriptPath": str(tpath) if tpath else ((transcript_path or "").strip() or ""),
+            "createdAt": (cur["createdAt"] if same and cur.get("createdAt") else now),
+            "updatedAt": now,
+        }
+        self.set_setting("intake_session_json", json.dumps(payload, ensure_ascii=False))
+        return self.get_intake_session() or payload
+
+    def enqueue_set_archived(
+        self,
+        conversation_id: str,
+        *,
+        archived: bool,
+    ) -> Dict[str, Any]:
+        cid = (conversation_id or "").strip()
+        if not cid:
+            raise ValueError("conversation_id 不能为空。")
+        want = bool(archived)
+        now = utc_now_iso()
+        with self._connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO boss_outbox (
+                    channel, action, target_manager_id, content, model, title, status, created_at, updated_at
+                ) VALUES ('manager', 'set_archived', ?, ?, '', '', 'pending', ?, ?)
+                """,
+                (cid, "true" if want else "false", now, now),
+            )
+            outbox_id = int(cur.lastrowid)
+            conn.execute(
+                "UPDATE manager_sessions SET sidebar_archived = ?, desired_archived = ?, updated_at = ? WHERE conversation_id = ?",
+                (1 if want else 0, 1 if want else 0, now, cid),
+            )
+            conn.execute(
+                "UPDATE temp_consultants SET sidebar_archived = ?, auto_archive = ?, updated_at = ? WHERE conversation_id = ?",
+                (1 if want else 0, 1 if want else 0, now, cid),
+            )
+            row = conn.execute("SELECT * FROM boss_outbox WHERE id = ?", (outbox_id,)).fetchone()
+            outbox_item = self._row_to_outbox(row)
+        intake_sess = self.get_intake_session()
+        if intake_sess and intake_sess["conversationId"] == cid:
+            self.save_intake_session(cid, sidebar_archived=want, desired_archived=want)
+        return {
+            "conversationId": cid,
+            "archived": want,
+            "outboxItem": outbox_item,
+        }
+
+    def enqueue_restart_bridge(self) -> Dict[str, Any]:
+        now = utc_now_iso()
+        with self._connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO boss_outbox (
+                    channel, action, target_manager_id, content, model, title, status, created_at, updated_at
+                ) VALUES ('manager', 'restart_bridge', NULL, 'restart_bridge', '', '', 'pending', ?, ?)
+                """,
+                (now, now),
+            )
+            outbox_id = int(cur.lastrowid)
+            row = conn.execute("SELECT * FROM boss_outbox WHERE id = ?", (outbox_id,)).fetchone()
+            return {"queued": True, "outboxItem": self._row_to_outbox(row)}
+
+    def clear_intake_session(self) -> Dict[str, Any]:
+        prev = self.get_intake_session()
+        self.set_setting("intake_session_json", "")
+        now = utc_now_iso()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE boss_outbox
+                SET status = 'cancelled', updated_at = ?
+                WHERE COALESCE(NULLIF(channel, ''), 'manager') = 'intake'
+                  AND status IN ('pending', 'failed')
+                """,
+                (now,),
+            )
+        return {"cleared": True, "previousConversationId": prev["conversationId"] if prev else None}
+
+    def enqueue_intake_message(
+        self,
+        *,
+        content: str,
+        attachments: Any = None,
+        model: Optional[str] = None,
+        start_new: bool = False,
+        workspace_path: str = "",
+    ) -> Dict[str, Any]:
+        clean_content = (content or "").strip()
+        norm_atts = self._normalize_backlog_attachments(attachments)
+        if not clean_content and not norm_atts:
+            raise ValueError("消息内容与截图不能同时为空。")
+        if not clean_content:
+            clean_content = "请根据我附带的截图帮我整理并记录到需求池。"
+        if norm_atts:
+            att_lines = ["", "附带截图/文件（可用 `read_file` 直接看图，并在创建条目时写入 `attachments`）："]
+            for a in norm_atts:
+                att_lines.append(f"- [{a['name']}]({a['uri'] or a['path']}) (`{a['path']}`)")
+            clean_content = clean_content + "\n" + "\n".join(att_lines)
+
+        prefs = self.get_preferences()
+        if model is not None:
+            clean_model = str(model).strip()
+            if clean_model in LEGACY_TIER_ALIASES:
+                clean_model = ""
+        else:
+            clean_model = str(prefs.get("intakeModel") or prefs.get("defaultModel") or "").strip()
+        clean_ws = (workspace_path or "").strip() or str(prefs.get("defaultWorkspacePath") or "").strip()
+        existing = None if start_new else self.get_intake_session()
+        target_cid = existing["conversationId"] if existing else ""
+        action = "new_session" if (start_new or not target_cid) else "send"
+        now = utc_now_iso()
+
+        with self._connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO boss_outbox (
+                    channel, action, target_manager_id, content, model, title,
+                    workspace_path, project_id, status, created_at, updated_at
+                ) VALUES ('intake', ?, ?, ?, ?, ?, ?, '', 'pending', ?, ?)
+                """,
+                (
+                    action,
+                    target_cid or None,
+                    clean_content,
+                    clean_model,
+                    DEFAULT_INTAKE_TITLE,
+                    clean_ws,
+                    now,
+                    now,
+                ),
+            )
+            outbox_id = int(cur.lastrowid)
+            row = conn.execute("SELECT * FROM boss_outbox WHERE id = ?", (outbox_id,)).fetchone()
+            return {"outboxItem": self._row_to_outbox(row)}
+
+    def get_intake_chat(self, *, message_limit: int = 80) -> Dict[str, Any]:
+        session = self.get_intake_session()
+        prefs = self.get_preferences()
+        bridge = self.get_bridge_status()
+        outbox = self.list_outbox_items(
+            limit=30,
+            manager_conversation_id=session["conversationId"] if session else None,
+            channel="intake",
+        )
+
+        parsed = {
+            "available": False,
+            "path": None,
+            "totalSteps": 0,
+            "lastActivityAt": None,
+            "isRunningHint": False,
+            "messages": [],
+            "liveActivity": [],
+        }
+        if session:
+            tpath = discover_transcript_path(session["conversationId"], session.get("transcriptPath"))
+            if tpath and tpath.is_file():
+                parsed = parse_manager_chat_transcript(tpath, limit=message_limit)
+
+        merged_messages: List[Dict[str, Any]] = []
+        for m in parsed["messages"]:
+            item = dict(m)
+            if item.get("role") == "manager":
+                item["senderLabel"] = "需求池助理"
+            merged_messages.append(item)
+
+        seen_boss_keys = [
+            _normalize_text_key(m["content"])
+            for m in merged_messages
+            if m.get("role") == "boss"
+        ]
+        now_dt = datetime.now(timezone.utc)
+        pending_count = 0
+        for item in outbox:
+            if session is None and (item.get("resolvedManagerId") or item.get("targetManagerId")):
+                continue
+            st = item["status"]
+            if st in ("pending", "processing"):
+                pending_count += 1
+            norm_key = _normalize_text_key(item["content"])
+            already_in = norm_key in seen_boss_keys[-6:]
+            if st == "delivered":
+                if already_in:
+                    continue
+                deliv_dt = _parse_iso(item.get("deliveredAt") or item.get("updatedAt") or "")
+                if deliv_dt and (now_dt - deliv_dt).total_seconds() > 30:
+                    continue
+            elif st in ("pending", "processing") and already_in:
+                continue
+            merged_messages.append(
+                {
+                    "id": f"intake-outbox-{item['id']}",
+                    "lineIndex": None,
+                    "stepIndex": None,
+                    "role": "boss",
+                    "senderLabel": "维护者（你）",
+                    "content": item["content"],
+                    "createdAt": item["createdAt"],
+                    "status": st,
+                    "tools": [],
+                    "model": item["model"],
+                    "outboxId": item["id"],
+                    "error": item["error"],
+                }
+            )
+
+        is_running = False
+        if session:
+            if session.get("runState") == "RUN_STATE_RUNNING":
+                is_running = True
+            elif parsed.get("isRunningHint") and session.get("runState") != "RUN_STATE_IDLE":
+                is_running = True
+        if pending_count > 0:
+            is_running = True
+
+        eff_model = str(prefs.get("intakeModel") or prefs.get("defaultModel") or "").strip()
+        return {
+            "generatedAt": utc_now_iso(),
+            "session": session,
+            "bridge": bridge,
+            "preferences": prefs,
+            "intakeModel": prefs.get("intakeModel") or "",
+            "intakeModelLabel": prefs.get("intakeModelLabel") or "跟随全局默认模型",
+            "effectiveModel": eff_model,
+            "effectiveModelLabel": get_model_label(eff_model),
+            "isRunning": is_running,
+            "pendingCount": pending_count,
+            "messages": merged_messages[-max(1, message_limit) :],
+            "liveActivity": parsed.get("liveActivity") or [],
+            "outbox": outbox,
+        }
+
+    # ---- Temporary Consultants (ad-hoc read-only topic advisors, hire -> discuss -> distill -> dismiss) ----
+
+    def _row_to_temp_consultant(self, row: sqlite3.Row) -> Dict[str, Any]:
+        keys = row.keys()
+        tid = str(row["id"])
+        cid = str(row["conversation_id"] or "")
+        pid = str(row["persona_id"] or "architect").strip().lower()
+        persona = TEMP_CONSULTANT_PERSONAS.get(pid, TEMP_CONSULTANT_PERSONAS["architect"])
+        tpath = discover_transcript_path(cid, row["transcript_path"]) if cid else None
+        mdl = str(row["model"] or "").strip()
+        if mdl in LEGACY_TIER_ALIASES:
+            mdl = ""
+        ws = str(row["workspace_path"] or "")
+        proj = str(row["project_name"] or "") or (Path(ws).name if ws else "")
+        return {
+            "id": tid,
+            "channelKey": f"TEMP:{tid}",
+            "conversationId": cid,
+            "conversationUri": f"conversation://{cid}" if cid else "",
+            "title": str(row["title"]),
+            "personaId": persona["id"],
+            "personaLabel": persona["label"],
+            "shortCode": persona["shortCode"],
+            "avatarColor": persona["color"],
+            "workspacePath": ws,
+            "projectName": proj,
+            "model": mdl,
+            "modelLabel": get_model_label(mdl),
+            "handoverId": str(row["handover_id"] or ""),
+            "backlogItemId": str(row["backlog_item_id"] or "") if "backlog_item_id" in keys else "",
+            "referenceRole": str(row["reference_role"] or "") if "reference_role" in keys else "",
+            "spawnedBy": str(row["spawned_by"] or "") if "spawned_by" in keys else "",
+            "previewDir": str(self.resolve_preview_dir(tid, create=False)),
+            "autoArchive": bool(row["auto_archive"]),
+            "sidebarArchived": bool(row["sidebar_archived"]),
+            "runState": str(row["run_state"] or "RUN_STATE_IDLE"),
+            "transcriptPath": str(tpath) if tpath else (str(row["transcript_path"] or "") or None),
+            "createdAt": str(row["created_at"]),
+            "updatedAt": str(row["updated_at"]),
+        }
+
+    def list_temp_consultants(self) -> List[Dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM temp_consultants ORDER BY updated_at DESC, id DESC"
+            ).fetchall()
+            return [self._row_to_temp_consultant(r) for r in rows]
+
+    def get_temp_consultant(self, temp_id: str) -> Dict[str, Any]:
+        clean = (temp_id or "").strip()
+        if clean.upper().startswith("TEMP:"):
+            clean = clean[5:]
+        if not clean:
+            raise ValueError("临时顾问编号不能为空。")
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM temp_consultants WHERE UPPER(id) = UPPER(?) OR conversation_id = ?",
+                (clean, clean),
+            ).fetchone()
+            if not row:
+                raise ValueError(f"未找到临时顾问：{clean}")
+            return self._row_to_temp_consultant(row)
+
+    def create_temp_consultant(
+        self,
+        *,
+        title: str,
+        persona_id: str = "architect",
+        workspace_path: str = "",
+        project_name: str = "",
+        model: Optional[str] = None,
+        handover_id: str = "",
+        backlog_item_id: str = "",
+        reference_role: str = "",
+        spawned_by: str = "",
+        auto_archive: bool = True,
+        initial_message: str = "",
+        attachments: Any = None,
+    ) -> Dict[str, Any]:
+        pid = (persona_id or "architect").strip().lower()
+        if pid not in TEMP_CONSULTANT_PERSONAS:
+            pid = "architect"
+        persona = TEMP_CONSULTANT_PERSONAS[pid]
+        clean_bl = (backlog_item_id or "").strip().upper()
+        linked_bl: Optional[Dict[str, Any]] = None
+        if clean_bl:
+            linked_bl = self.get_backlog_item(clean_bl)
+            clean_bl = str(linked_bl["id"])
+        clean_title = (title or "").strip() or (
+            f"评审 {linked_bl['id']} · {linked_bl['title'][:28]}" if linked_bl else f"{persona['label']}专题讨论"
+        )
+        prefs = self.get_preferences()
+        clean_ws = (
+            (workspace_path or "").strip()
+            or (str(linked_bl.get("workspacePath") or "").strip() if linked_bl else "")
+            or str(prefs.get("defaultWorkspacePath") or "").strip()
+        )
+        clean_proj = (
+            (project_name or "").strip()
+            or (str(linked_bl.get("projectName") or "").strip() if linked_bl else "")
+            or (Path(clean_ws).name if clean_ws else "")
+        )
+        if model is not None:
+            clean_model = str(model).strip()
+            if clean_model in LEGACY_TIER_ALIASES:
+                clean_model = ""
+        else:
+            clean_model = str(prefs.get("defaultModel") or "").strip()
+        clean_ho = (handover_id or "").strip()
+        if clean_ho:
+            # Verify handover exists if explicitly specified
+            self.get_handover(clean_ho)
+        clean_ref = (reference_role or "").strip()[:80]
+        clean_spawned_by = (spawned_by or "").strip().upper()[:32]
+        now = utc_now_iso()
+        with self._connect() as conn:
+            tid = self._next_code(conn, "temp_consultants", "TMP", 3)
+            conn.execute(
+                """
+                INSERT INTO temp_consultants (
+                    id, conversation_id, title, persona_id, workspace_path, project_name,
+                    model, handover_id, backlog_item_id, reference_role, spawned_by,
+                    auto_archive, sidebar_archived, run_state, transcript_path, created_at, updated_at
+                ) VALUES (?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'RUN_STATE_IDLE', NULL, ?, ?)
+                """,
+                (
+                    tid,
+                    clean_title,
+                    pid,
+                    clean_ws,
+                    clean_proj,
+                    clean_model,
+                    clean_ho,
+                    clean_bl,
+                    clean_ref,
+                    clean_spawned_by,
+                    1 if auto_archive else 0,
+                    now,
+                    now,
+                ),
+            )
+            row = conn.execute("SELECT * FROM temp_consultants WHERE id = ?", (tid,)).fetchone()
+            consultant = self._row_to_temp_consultant(row)
+
+        self.resolve_preview_dir(tid, create=True)
+        outbox_item = None
+        if (initial_message or "").strip() or attachments:
+            enq = self.enqueue_temp_message(
+                tid,
+                content=initial_message,
+                attachments=attachments,
+                model=clean_model,
+            )
+            outbox_item = enq["outboxItem"]
+            consultant = self.get_temp_consultant(tid)
+
+        return {"consultant": consultant, "outboxItem": outbox_item}
+
+    def update_temp_consultant_runtime(
+        self,
+        temp_id: str,
+        *,
+        conversation_id: Optional[str] = None,
+        run_state: Optional[str] = None,
+        transcript_path: Optional[str] = None,
+        sidebar_archived: Optional[bool] = None,
+        model: Optional[str] = None,
+    ) -> bool:
+        clean = (temp_id or "").strip()
+        if clean.upper().startswith("TEMP:"):
+            clean = clean[5:]
+        if not clean:
+            return False
+        now = utc_now_iso()
+        arch_val = None if sidebar_archived is None else (1 if sidebar_archived else 0)
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT id FROM temp_consultants WHERE UPPER(id) = UPPER(?) OR conversation_id = ?",
+                (clean, clean),
+            ).fetchone()
+            if not row:
+                return False
+            real_id = str(row["id"])
+            conn.execute(
+                """
+                UPDATE temp_consultants
+                SET conversation_id = COALESCE(NULLIF(?, ''), conversation_id),
+                    run_state = COALESCE(NULLIF(?, ''), run_state),
+                    transcript_path = COALESCE(NULLIF(?, ''), transcript_path),
+                    sidebar_archived = COALESCE(?, sidebar_archived),
+                    model = COALESCE(NULLIF(?, ''), model),
+                    updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    (conversation_id or "").strip(),
+                    (run_state or "").strip(),
+                    (transcript_path or "").strip(),
+                    arch_val,
+                    (model or "").strip(),
+                    now,
+                    real_id,
+                ),
+            )
+            return True
+
+    def enqueue_temp_message(
+        self,
+        temp_id: str,
+        *,
+        content: str,
+        attachments: Any = None,
+        model: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        tc = self.get_temp_consultant(temp_id)
+        real_id = tc["id"]
+        clean_content = (content or "").strip()
+        norm_atts = self._normalize_backlog_attachments(attachments)
+        if not clean_content and not norm_atts:
+            raise ValueError("消息内容与截图不能同时为空。")
+        if not clean_content:
+            clean_content = "请结合我附带的截图继续讨论并给出分析建议。"
+        if norm_atts:
+            att_lines = ["", "附带截图/文件（可用 `read_file` 直接看图，沉淀到需求池时一并写入 `attachments`）："]
+            for a in norm_atts:
+                att_lines.append(f"- [{a['name']}]({a['uri'] or a['path']}) (`{a['path']}`)")
+            clean_content = clean_content + "\n" + "\n".join(att_lines)
+
+        if model is not None:
+            clean_model = str(model).strip()
+            if clean_model in LEGACY_TIER_ALIASES:
+                clean_model = ""
+        else:
+            clean_model = tc["model"]
+
+        cid = tc["conversationId"]
+        action = "send" if cid else "new_session"
+        now = utc_now_iso()
+        channel = f"temp:{real_id}"
+        with self._connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO boss_outbox (
+                    channel, action, target_manager_id, content, model, title,
+                    workspace_path, project_id, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, '', 'pending', ?, ?)
+                """,
+                (
+                    channel,
+                    action,
+                    cid or None,
+                    clean_content,
+                    clean_model,
+                    f"临时顾问 · {tc['title']}",
+                    tc["workspacePath"],
+                    now,
+                    now,
+                ),
+            )
+            outbox_id = int(cur.lastrowid)
+            conn.execute(
+                "UPDATE temp_consultants SET updated_at = ? WHERE id = ?",
+                (now, real_id),
+            )
+            row = conn.execute("SELECT * FROM boss_outbox WHERE id = ?", (outbox_id,)).fetchone()
+            return {"consultant": tc, "outboxItem": self._row_to_outbox(row)}
+
+    def distill_temp_to_backlog(
+        self,
+        temp_id: str,
+        *,
+        group_name: str = "",
+        item_type: str = "feature",
+        target_item_id: str = "",
+        extra_note: str = "",
+    ) -> Dict[str, Any]:
+        tc = self.get_temp_consultant(temp_id)
+        clean_type = "bug" if (item_type or "").strip().lower() == "bug" else "feature"
+        clean_grp = (group_name or "").strip()
+        clean_target = (target_item_id or "").strip().upper()
+        extra_clause = f"\n- **补充要求**：{extra_note.strip()}" if (extra_note or "").strip() else ""
+
+        if clean_target:
+            target_item = self.get_backlog_item(clean_target)
+            real_target_id = target_item["id"]
+            grp_clause = f"；同时将其归入分组「{clean_grp}」" if clean_grp else ""
+            prompt = (
+                f"本轮专题讨论已基本达成一致，请帮我**原地更新**需求池中已有条目 `{real_target_id}`《{target_item['title']}》：\n"
+                f"- 先调用 `get_backlog_item(item_id=\"{real_target_id}\")` 核对当前最新内容，再直接调用 `update_backlog_item(item_id=\"{real_target_id}\", ...)` 原地修订（不要重复创建新需求单）{grp_clause}；\n"
+                "- 将我们刚才敲定的方案要点、边界约束、涉及的相关文件路径，以及本轮产出的隔离 HTML 预览文件绝对路径或截图附件一并合并写入正文与 `attachments`（如有建议落地岗位也请在备注写明）；\n"
+                f"- 严禁修改任何仓库代码或拉起蜂群；更新完成后简洁列出 `{real_target_id}` 的关键变更摘要，方便我确认后辞退本临时会话。{extra_clause}"
+            )
+        else:
+            grp_clause = f"，归入需求分组「{clean_grp}」" if clean_grp else "（按主题合理归入已有或新建分组）"
+            proj_clause = f"、项目 `{tc['projectName']}`（`{tc['workspacePath']}`）" if tc["workspacePath"] else ""
+            prompt = (
+                "本轮专题讨论已基本达成一致，请帮我把我们刚才敲定的最终方案浓缩沉淀进跨项目需求池：\n"
+                f"- 直接调用 `create_backlog_item`（默认 `item_type=\"{clean_type}\"`{grp_clause}{proj_clause}；"
+                "若结论包含多个独立子需求或 Bug，可拆分为多条分别落单；若本轮其实是在修订已有条目，也可改用 `update_backlog_item` 原地更新）；\n"
+                "- 在需求单正文中写清楚：核心目标、已敲定方案要点、关键约束/边界及涉及的相关文件路径（若讨论中附带了截图或产出了隔离 HTML 预览文件路径，请一并写入正文与 `attachments`）；\n"
+                f"- 严禁修改任何仓库代码或拉起蜂群；落盘完成后只简洁列出生成或更新的 `REQ-xxx` / `BUG-xxx` 编号与标题，方便我确认后辞退本临时会话。{extra_clause}"
+            )
+        return self.enqueue_temp_message(tc["id"], content=prompt)
+
+    def dismiss_temp_consultant(
+        self,
+        temp_id: str,
+        *,
+        delete_remote: bool = True,
+    ) -> Dict[str, Any]:
+        tc = self.get_temp_consultant(temp_id)
+        real_id = tc["id"]
+        cid = tc["conversationId"]
+        channel = f"temp:{real_id}"
+        now = utc_now_iso()
+        delete_outbox_id: Optional[int] = None
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE boss_outbox
+                SET status = 'cancelled', error = '临时顾问已辞退', updated_at = ?
+                WHERE channel = ? AND status IN ('pending', 'processing', 'failed')
+                """,
+                (now, channel),
+            )
+            conn.execute("DELETE FROM temp_consultants WHERE id = ?", (real_id,))
+            if delete_remote and cid:
+                cur = conn.execute(
+                    """
+                    INSERT INTO boss_outbox (
+                        channel, action, target_manager_id, content, model, title, status, created_at, updated_at
+                    ) VALUES ('manager', 'delete_session', ?, 'delete_session', '', '', 'pending', ?, ?)
+                    """,
+                    (cid, now, now),
+                )
+                delete_outbox_id = int(cur.lastrowid)
+        return {
+            "dismissedId": real_id,
+            "conversationId": cid or None,
+            "deleteQueued": bool(delete_remote and delete_outbox_id is not None),
+            "deleteOutboxId": delete_outbox_id,
+        }
+
+    def get_temp_chat(
+        self,
+        temp_id: str,
+        *,
+        message_limit: int = 120,
+        transcript_limit: int = 40,
+    ) -> Dict[str, Any]:
+        tc = self.get_temp_consultant(temp_id)
+        real_id = tc["id"]
+        cid = tc["conversationId"]
+        bridge = self.get_bridge_status()
+        outbox = self.list_outbox_items(limit=30, channel=f"temp:{real_id}")
+
+        parsed = {
+            "available": False,
+            "path": None,
+            "totalSteps": 0,
+            "lastActivityAt": None,
+            "isRunningHint": False,
+            "messages": [],
+            "liveActivity": [],
+        }
+        transcript: Dict[str, Any] = {
+            "available": False,
+            "path": None,
+            "totalSteps": 0,
+            "events": [],
+            "touchedFiles": [],
+            "recentCommands": [],
+            "steps": [],
+            "currentFocus": "",
+        }
+        if cid:
+            tpath = discover_transcript_path(cid, tc.get("transcriptPath"))
+            if tpath and tpath.is_file():
+                parsed = parse_manager_chat_transcript(tpath, limit=message_limit)
+                transcript = parse_transcript_activity(tpath, limit=transcript_limit)
+
+        merged_messages: List[Dict[str, Any]] = []
+        for m in parsed["messages"]:
+            item = dict(m)
+            if item.get("role") == "manager":
+                item["senderLabel"] = f"{tc['personaLabel']} · {tc['title']}"
+            merged_messages.append(item)
+
+        seen_boss_keys = [
+            _normalize_text_key(m["content"])
+            for m in merged_messages
+            if m.get("role") == "boss"
+        ]
+        now_dt = datetime.now(timezone.utc)
+        pending_count = 0
+        for item in outbox:
+            st = item["status"]
+            if st in ("pending", "processing"):
+                pending_count += 1
+            norm_key = _normalize_text_key(item["content"])
+            already_in = norm_key in seen_boss_keys[-6:]
+            if st == "delivered":
+                if already_in:
+                    continue
+                deliv_dt = _parse_iso(item.get("deliveredAt") or item.get("updatedAt") or "")
+                if deliv_dt and (now_dt - deliv_dt).total_seconds() > 30:
+                    continue
+            elif st in ("pending", "processing") and already_in:
+                continue
+            merged_messages.append(
+                {
+                    "id": f"temp-outbox-{item['id']}",
+                    "lineIndex": None,
+                    "stepIndex": None,
+                    "role": "boss",
+                    "senderLabel": "维护者（你）",
+                    "content": item["content"],
+                    "createdAt": item["createdAt"],
+                    "status": st,
+                    "tools": [],
+                    "model": item["model"],
+                    "outboxId": item["id"],
+                    "error": item["error"],
+                }
+            )
+
+        is_running = False
+        if tc.get("runState") == "RUN_STATE_RUNNING":
+            is_running = True
+        elif parsed.get("isRunningHint") and tc.get("runState") != "RUN_STATE_IDLE":
+            is_running = True
+        if pending_count > 0:
+            is_running = True
+
+        return {
+            "generatedAt": utc_now_iso(),
+            "consultant": tc,
+            "bridge": bridge,
+            "isRunning": is_running,
+            "pendingCount": pending_count,
+            "messages": merged_messages[-max(1, message_limit) :],
+            "liveActivity": parsed.get("liveActivity") or [],
+            "transcript": transcript,
+            "outbox": outbox,
+        }
 
     # ---- Hidden managers (anti-resurrection cleanup) ----
 
@@ -4876,9 +7608,12 @@ class TeamStore:
                 }
             )
 
+        mgr_bg_tasks = transcript_activity.get("activeBackgroundTasks") or []
         is_running = False
         if active_mgr_obj:
             if active_mgr_obj.get("runState") == "RUN_STATE_RUNNING":
+                is_running = True
+            elif mgr_bg_tasks:
                 is_running = True
             elif parsed.get("isRunningHint") and active_mgr_obj.get("runState") != "RUN_STATE_IDLE":
                 is_running = True
@@ -4986,6 +7721,7 @@ class TeamStore:
             "modelLocked": False,
             "isRunning": is_running,
             "managerPhase": manager_phase,
+            "activeBackgroundTasks": mgr_bg_tasks,
             "waitingPermission": waiting_permission,
             "workerWaitingPermissions": worker_waiting_permissions,
             "pendingCount": pending_count,
@@ -5712,6 +8448,30 @@ class TeamStore:
                 "SELECT * FROM employees WHERE conversation_id = ?", (cid,)
             ).fetchone()
             if not emp:
+                intake_sess = self.get_intake_session()
+                if intake_sess and intake_sess["conversationId"] == cid:
+                    self.save_intake_session(
+                        cid,
+                        run_state="RUN_STATE_IDLE",
+                        transcript_path=transcript_path,
+                    )
+                    return True
+                tc_row = conn.execute(
+                    "SELECT id FROM temp_consultants WHERE conversation_id = ?", (cid,)
+                ).fetchone()
+                if tc_row:
+                    t_tpath = discover_transcript_path(cid, transcript_path)
+                    conn.execute(
+                        """
+                        UPDATE temp_consultants
+                        SET run_state = 'RUN_STATE_IDLE',
+                            transcript_path = COALESCE(?, transcript_path),
+                            updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (str(t_tpath) if t_tpath else None, now, str(tc_row["id"])),
+                    )
+                    return True
                 return bool(mgr)
 
             emp_id = str(emp["id"])
@@ -6082,6 +8842,12 @@ class TeamStore:
             messages = [self._row_to_message(r, emp_names) for r in msg_rows]
             backlog_items = self._fetch_all_backlog_in_conn(conn)
             backlog_groups = self._fetch_all_backlog_groups_in_conn(conn, items=backlog_items)
+            self._ensure_handovers_hydrated(conn)
+            handovers = self._fetch_all_handovers_in_conn(conn)
+            temp_rows = conn.execute(
+                "SELECT * FROM temp_consultants ORDER BY updated_at DESC, id DESC"
+            ).fetchall()
+            temp_consultants = [self._row_to_temp_consultant(r) for r in temp_rows]
 
         prefs = self.get_preferences()
         bridge = self.get_bridge_status()
@@ -6194,10 +8960,18 @@ class TeamStore:
             "reclaimedClones": swarm_state["reclaimedCloneCount"],
             "openTasks": sum(1 for t in tasks if t["status"] in ("pending", "in_progress", "waiting_approval", "blocked")),
             "backlogOpenCount": sum(1 for b in backlog_items if b["status"] in ("backlog", "ready")),
+            "backlogBugOpenCount": sum(
+                1 for b in backlog_items if b.get("itemType") == "bug" and b["status"] in ("backlog", "ready")
+            ),
+            "backlogFeatureOpenCount": sum(
+                1 for b in backlog_items if b.get("itemType", "feature") != "bug" and b["status"] in ("backlog", "ready")
+            ),
             "backlogInProgressCount": sum(1 for b in backlog_items if b["status"] == "in_progress"),
             "backlogDoneCount": sum(1 for b in backlog_items if b["status"] == "done"),
             "backlogTotalCount": len(backlog_items),
             "backlogGroupCount": len(backlog_groups),
+            "handoverCount": len(handovers),
+            "tempConsultantCount": len(temp_consultants),
             "totalMessages": sum(msg_counts.values()) + len(swarm_msgs),
             "pendingOutbox": bridge["pendingCount"],
             "swarmPosts": swarm_state["postCount"],
@@ -6219,6 +8993,56 @@ class TeamStore:
             "postCount": swarm_state["postCount"],
         }
 
+        mgr_bg_tasks: List[Dict[str, Any]] = []
+        if active_mgr_obj and active_mgr_obj.get("transcriptPath"):
+            try:
+                mgr_tp_obj = Path(str(active_mgr_obj["transcriptPath"]))
+                if mgr_tp_obj.is_file():
+                    mgr_bg_tasks = parse_transcript_activity(mgr_tp_obj, limit=1).get("activeBackgroundTasks") or []
+            except OSError:
+                mgr_bg_tasks = []
+        in_prog_cnt = sum(
+            1
+            for b in backlog_items
+            if b.get("status") == "in_progress"
+            and (not active_mgr or not b.get("dispatchedManagerId") or b.get("dispatchedManagerId") == active_mgr)
+        )
+        mgr_running = bool(
+            (active_mgr_obj and str(active_mgr_obj.get("runState") or "") == "RUN_STATE_RUNNING")
+            or bool(mgr_bg_tasks)
+        )
+        q_blocked = bool(stats["waitingApprovalCount"] > 0 or stats["blockedCount"] > 0)
+        q_busy = bool(
+            mgr_running
+            or stats["workingCount"] > 0
+            or stats["workingClones"] > 0
+            or bridge["pendingCount"] > 0
+            or q_blocked
+        )
+        q_reason = (
+            f"检测到卡点（待审批 {stats['waitingApprovalCount']} / 阻塞 {stats['blockedCount']}），队列已自动暂缓"
+            if q_blocked
+            else (
+                f"等待总控后台任务结束：{_truncate(str((mgr_bg_tasks[-1] or {}).get('title') or '后台构建/测试'), 44)}"
+                if mgr_bg_tasks
+                else (
+                    "最高管理员正在思考与调度中"
+                    if mgr_running or bridge["pendingCount"] > 0
+                    else (
+                        f"等待当前团队完工（{stats['workingCount']} 位员工、{stats['workingClones']} 个分身工作中）"
+                        if (stats["workingCount"] > 0 or stats["workingClones"] > 0)
+                        else "总控与蜂群全员已空闲"
+                    )
+                )
+            )
+        )
+        dispatch_queue = self.get_dispatch_queue_state(
+            precomputed_busy=q_busy,
+            precomputed_blocked=q_blocked,
+            precomputed_reason=q_reason,
+            precomputed_in_progress=in_prog_cnt,
+        )
+
         return {
             "generatedAt": utc_now_iso(),
             "pluginName": PLUGIN_NAME,
@@ -6227,10 +9051,12 @@ class TeamStore:
             "stateDir": str(self.state_dir) if self.state_dir else "",
             "activeManagerId": active_mgr or None,
             "activeManager": active_mgr_obj,
+            "intakeSession": self.get_intake_session(),
             "managers": managers,
             "hiddenManagerCount": self.get_hidden_manager_count(),
             "bridge": bridge,
             "swarm": swarm_summary,
+            "dispatchQueue": dispatch_queue,
             "preferences": prefs,
             "defaultModel": prefs["defaultModel"],
             "defaultModelLabel": prefs["defaultModelLabel"],
@@ -6244,6 +9070,9 @@ class TeamStore:
             "backlogItems": backlog_items,
             "backlogGroups": backlog_groups,
             "backlogTags": role_catalog["backlogTags"],
+            "handovers": handovers,
+            "tempConsultants": temp_consultants,
+            "tempPersonas": list(TEMP_CONSULTANT_PERSONAS.values()),
             "messages": combined_messages,
             "roleTemplates": role_templates,
         }

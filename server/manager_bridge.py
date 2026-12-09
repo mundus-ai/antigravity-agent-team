@@ -30,16 +30,19 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from team_store import (  # noqa: E402
+    DEFAULT_INTAKE_TITLE,
     DEFAULT_MANAGER_TITLE,
     TeamStore,
     build_fallback_boss_system_prompt,
+    build_intake_assistant_bootstrap_prompt,
     build_manager_bootstrap_prompt,
+    build_temp_consultant_bootstrap_prompt,
     discover_transcript_path,
     get_model_label,
     resolve_data_dir,
 )
 
-BRIDGE_VERSION = "1.0.0"
+BRIDGE_VERSION = "1.3.0"
 
 
 def _log(msg: str) -> None:
@@ -186,12 +189,37 @@ class ConversationClient:
                 return None
             raise
 
-    def list_conversations(self, page_size: int = 50) -> List[Dict[str, Any]]:
+    def list_conversations(self, page_size: int = 50, *, include_archived: bool = False) -> List[Dict[str, Any]]:
         if not self.has_ls_rpc:
             return []
-        res = self._rpc("ListConversations", {"pageSize": page_size, "includeArchived": False})
+        res = self._rpc("ListConversations", {"pageSize": page_size, "includeArchived": bool(include_archived)})
         convs = res.get("conversations")
         return convs if isinstance(convs, list) else []
+
+    def update_conversation(
+        self,
+        conversation_id: str,
+        *,
+        archived: Optional[bool] = None,
+        pinned: Optional[bool] = None,
+        title: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        cid = (conversation_id or "").strip()
+        if not cid or not self.has_ls_rpc:
+            return None
+        annotations: Dict[str, Any] = {}
+        if archived is not None:
+            annotations["archived"] = bool(archived)
+        if pinned is not None:
+            annotations["pinned"] = bool(pinned)
+        if title is not None and title.strip():
+            annotations["title"] = title.strip()
+        if not annotations:
+            return None
+        return self._rpc(
+            "UpdateConversation",
+            {"conversationId": cid, "annotations": annotations},
+        )
 
     def delete_conversation(self, conversation_id: str) -> bool:
         cid = (conversation_id or "").strip()
@@ -273,15 +301,17 @@ class ConversationClient:
         model: str,
         title: str,
         project_id: Optional[str],
+        tags: Optional[List[str]] = None,
     ) -> str:
         clean_model = (model or "").strip()
         clean_title = (title or "").strip() or DEFAULT_MANAGER_TITLE
+        eff_tags = list(tags) if tags is not None else ["agent-team", "team-manager", "swarm"]
 
         if self.has_ls_rpc and project_id:
             payload: Dict[str, Any] = {
                 "projectId": project_id,
                 "title": clean_title,
-                "tags": ["agent-team", "team-manager", "swarm"],
+                "tags": eff_tags,
                 "prompt": [{"text": prompt}],
             }
             if clean_model:
@@ -368,6 +398,7 @@ class ManagerBridgeDaemon:
         self._last_sync: Optional[float] = None
         self._last_project_probe: Optional[float] = None
         self._last_discovery: Optional[float] = None
+        self._last_queue_tick: Optional[float] = None
 
     def stop(self) -> None:
         self._running = False
@@ -475,7 +506,7 @@ class ManagerBridgeDaemon:
         if not self.client.has_ls_rpc:
             return synced
         try:
-            convs = self.client.list_conversations(page_size=50)
+            convs = self.client.list_conversations(page_size=50, include_archived=True)
         except Exception as exc:
             _log(f"ListConversations discovery warning: {exc}")
             return synced
@@ -504,6 +535,8 @@ class ManagerBridgeDaemon:
                 for t in (list(meta.get("tags") or []) + list(ann.get("tags") or []))
                 if isinstance(t, str)
             }
+            if tags & {"agent-team-intake", "agent-team-temp"}:
+                continue
             if not (tags & {"agent-team", "team-manager", "ue-team", "ue-manager"}):
                 continue
             title = str(ann.get("title") or st.get("summary") or "").strip() or DEFAULT_MANAGER_TITLE
@@ -512,6 +545,7 @@ class ManagerBridgeDaemon:
             updated_at = str(st.get("updateTime") or "").strip() or None
             proj_id = str(meta.get("projectId") or "").strip()
             ws_path = proj_to_ws.get(proj_id, "")
+            is_archived = bool(ann.get("archived", False))
             if self.store.sync_discovered_manager(
                 conversation_id=cid,
                 title=title,
@@ -524,7 +558,29 @@ class ManagerBridgeDaemon:
                 activate_if_none=True,
             ):
                 synced += 1
+            self.store.update_manager_runtime(cid, sidebar_archived=is_archived)
         return synced
+
+    def _ensure_archived(self, cid: str) -> bool:
+        if not cid or not self.client.has_ls_rpc:
+            return False
+        try:
+            self.client.update_conversation(cid, archived=True)
+            conv = self.client.get_conversation(cid)
+            if conv is not None:
+                ann = conv.get("annotations") or {}
+                if isinstance(ann, dict) and not bool(ann.get("archived", False)):
+                    # Retry once in case host initialized annotations right after CreateConversation
+                    self.client.update_conversation(cid, archived=True)
+                    conv2 = self.client.get_conversation(cid)
+                    if conv2 is not None:
+                        ann2 = conv2.get("annotations") or {}
+                        if isinstance(ann2, dict):
+                            return bool(ann2.get("archived", False))
+            return True
+        except Exception as exc:
+            _log(f"Auto-archive warning ({cid}): {exc}")
+            return False
 
     def _sync_active_manager_state(self, force: bool = False) -> None:
         now = time.monotonic()
@@ -532,33 +588,119 @@ class ManagerBridgeDaemon:
             return
         self._last_sync = now
         active_cid = self.store.get_active_manager_id()
-        if not active_cid:
-            return
-        tpath = discover_transcript_path(active_cid)
-        run_state: Optional[str] = None
-        resolved_ws: Optional[str] = None
-        if self.client.has_ls_rpc:
+        if active_cid:
+            tpath = discover_transcript_path(active_cid)
+            run_state: Optional[str] = None
+            resolved_ws: Optional[str] = None
+            mgr_archived: Optional[bool] = None
+            want_mgr_archived = False
             try:
-                conv = self.client.get_conversation(active_cid)
-                if conv:
-                    st = (conv.get("state") or {}).get("runState")
-                    if isinstance(st, str) and st.strip():
-                        run_state = st.strip()
-                    pid = str((conv.get("metadata") or {}).get("projectId") or "").strip()
-                    if pid:
-                        for p in self._known_projects:
-                            if p.get("projectId") == pid and p.get("workspacePath"):
-                                resolved_ws = str(p["workspacePath"])
-                                break
-            except RuntimeError as exc:
-                _log(f"sync GetConversation warning ({active_cid}): {exc}")
-        if run_state or tpath or resolved_ws:
-            self.store.update_manager_runtime(
-                active_cid,
-                run_state=run_state,
-                transcript_path=str(tpath) if tpath else None,
-                workspace_path=resolved_ws,
-            )
+                active_mgr = next(
+                    (m for m in self.store.get_dashboard(include_dismissed=False, message_limit=1).get("managers", []) if m["conversationId"] == active_cid),
+                    None,
+                )
+                want_mgr_archived = bool((active_mgr or {}).get("desiredArchived", False))
+            except Exception:
+                want_mgr_archived = False
+            if self.client.has_ls_rpc:
+                try:
+                    conv = self.client.get_conversation(active_cid)
+                    if conv:
+                        st = (conv.get("state") or {}).get("runState")
+                        if isinstance(st, str) and st.strip():
+                            run_state = st.strip()
+                        ann = conv.get("annotations") or {}
+                        if isinstance(ann, dict):
+                            mgr_archived = bool(ann.get("archived", False))
+                        if want_mgr_archived and mgr_archived is False:
+                            if self._ensure_archived(active_cid):
+                                mgr_archived = True
+                                _log(f"Re-archived manager {active_cid} after host unarchived it.")
+                        pid = str((conv.get("metadata") or {}).get("projectId") or "").strip()
+                        if pid:
+                            for p in self._known_projects:
+                                if p.get("projectId") == pid and p.get("workspacePath"):
+                                    resolved_ws = str(p["workspacePath"])
+                                    break
+                except RuntimeError as exc:
+                    _log(f"sync GetConversation warning ({active_cid}): {exc}")
+            if run_state or tpath or resolved_ws or mgr_archived is not None:
+                self.store.update_manager_runtime(
+                    active_cid,
+                    run_state=run_state,
+                    transcript_path=str(tpath) if tpath else None,
+                    workspace_path=resolved_ws,
+                    sidebar_archived=mgr_archived,
+                )
+
+        intake_sess = self.store.get_intake_session()
+        if intake_sess:
+            intake_cid = intake_sess["conversationId"]
+            i_tpath = discover_transcript_path(intake_cid, intake_sess.get("transcriptPath"))
+            i_run_state: Optional[str] = None
+            i_archived: Optional[bool] = None
+            want_intake_archived = bool(intake_sess.get("desiredArchived", False))
+            if self.client.has_ls_rpc:
+                try:
+                    iconv = self.client.get_conversation(intake_cid)
+                    if iconv:
+                        ist = (iconv.get("state") or {}).get("runState")
+                        if isinstance(ist, str) and ist.strip():
+                            i_run_state = ist.strip()
+                        iann = iconv.get("annotations") or {}
+                        if isinstance(iann, dict):
+                            i_archived = bool(iann.get("archived", False))
+                        if want_intake_archived and i_archived is False:
+                            if self._ensure_archived(intake_cid):
+                                i_archived = True
+                                _log(f"Re-archived intake assistant {intake_cid} after host unarchived it.")
+                except RuntimeError as exc:
+                    _log(f"sync intake GetConversation warning ({intake_cid}): {exc}")
+            state_changed = bool(i_run_state and i_run_state != intake_sess.get("runState"))
+            tpath_changed = bool(i_tpath and str(i_tpath) != str(intake_sess.get("transcriptPath") or ""))
+            arch_changed = i_archived is not None and i_archived != bool(intake_sess.get("sidebarArchived", False))
+            if state_changed or tpath_changed or arch_changed:
+                self.store.save_intake_session(
+                    intake_cid,
+                    run_state=i_run_state,
+                    transcript_path=str(i_tpath) if i_tpath else None,
+                    sidebar_archived=i_archived,
+                )
+
+        for tc in self.store.list_temp_consultants():
+            tc_cid = str(tc.get("conversationId") or "").strip()
+            if not tc_cid:
+                continue
+            t_tpath = discover_transcript_path(tc_cid, tc.get("transcriptPath"))
+            t_run_state: Optional[str] = None
+            t_archived: Optional[bool] = None
+            want_tc_archived = bool(tc.get("autoArchive", False))
+            if self.client.has_ls_rpc:
+                try:
+                    tconv = self.client.get_conversation(tc_cid)
+                    if tconv:
+                        tst = (tconv.get("state") or {}).get("runState")
+                        if isinstance(tst, str) and tst.strip():
+                            t_run_state = tst.strip()
+                        tann = tconv.get("annotations") or {}
+                        if isinstance(tann, dict):
+                            t_archived = bool(tann.get("archived", False))
+                        if want_tc_archived and t_archived is False:
+                            if self._ensure_archived(tc_cid):
+                                t_archived = True
+                                _log(f"Re-archived temp consultant {tc['id']} ({tc_cid}) after host unarchived it.")
+                except RuntimeError as exc:
+                    _log(f"sync temp GetConversation warning ({tc_cid}): {exc}")
+            st_chg = bool(t_run_state and t_run_state != tc.get("runState"))
+            tp_chg = bool(t_tpath and str(t_tpath) != str(tc.get("transcriptPath") or ""))
+            ar_chg = t_archived is not None and t_archived != bool(tc.get("sidebarArchived", False))
+            if st_chg or tp_chg or ar_chg:
+                self.store.update_temp_consultant_runtime(
+                    tc["id"],
+                    run_state=t_run_state,
+                    transcript_path=str(t_tpath) if t_tpath else None,
+                    sidebar_archived=t_archived,
+                )
 
     def process_one(self) -> bool:
         item = self.store.claim_next_outbox_item()
@@ -566,16 +708,26 @@ class ManagerBridgeDaemon:
             return False
 
         item_id = int(item["id"])
+        raw_channel = str(item.get("channel") or "manager").strip()
+        channel = raw_channel.lower()
         action = str(item["action"])
         target_cid = (item.get("targetManagerId") or "").strip()
         content = str(item["content"])
         prefs = self.store.get_preferences()
         model = str(item.get("model") or "").strip()
-        title = (item.get("title") or "").strip() or str(prefs.get("defaultManagerTitle") or DEFAULT_MANAGER_TITLE)
+        title = (item.get("title") or "").strip() or (
+            DEFAULT_INTAKE_TITLE if channel == "intake" else str(prefs.get("defaultManagerTitle") or DEFAULT_MANAGER_TITLE)
+        )
         item_ws = str(item.get("workspacePath") or "").strip()
         item_pid = str(item.get("projectId") or "").strip()
 
         try:
+            if action == "restart_bridge":
+                self.store.complete_outbox_item(item_id, resolved_manager_id="")
+                _log(f"Received restart_bridge (outbox #{item_id}); exiting cleanly for Sidecar auto-respawn.")
+                self.stop()
+                return True
+
             if action == "delete_session":
                 if target_cid:
                     self.client.delete_conversation(target_cid)
@@ -583,17 +735,192 @@ class ManagerBridgeDaemon:
                 _log(f"Deleted remote manager conversation {target_cid} (outbox #{item_id})")
                 return True
 
+            if action == "set_archived":
+                want_archived = content.strip().lower() in ("1", "true", "yes")
+                if target_cid:
+                    self.client.update_conversation(target_cid, archived=want_archived)
+                    self.store.update_manager_runtime(
+                        target_cid,
+                        sidebar_archived=want_archived,
+                        desired_archived=want_archived,
+                    )
+                    self.store.update_temp_consultant_runtime(target_cid, sidebar_archived=want_archived)
+                    intake_sess = self.store.get_intake_session()
+                    if intake_sess and intake_sess["conversationId"] == target_cid:
+                        self.store.save_intake_session(
+                            target_cid,
+                            sidebar_archived=want_archived,
+                            desired_archived=want_archived,
+                        )
+                self.store.complete_outbox_item(item_id, resolved_manager_id=target_cid)
+                _log(f"Set sidebar archived={want_archived} on {target_cid} (outbox #{item_id})")
+                return True
+
+            item_aa = item.get("autoArchive")
+            auto_archive = bool(item_aa) if item_aa is not None else bool(prefs.get("autoArchiveTeamSessions", False))
+
+            def _try_archive(cid_to_arch: str) -> bool:
+                if not auto_archive or not cid_to_arch:
+                    return False
+                return self._ensure_archived(cid_to_arch)
+
             proj_id, resolved_ws = self._resolve_target_project(
                 workspace_path=item_ws,
                 project_id=item_pid,
             )
 
             need_new = action == "new_session" or not target_cid
+            existing_conv: Optional[Dict[str, Any]] = None
             if not need_new and target_cid and self.client.has_ls_rpc:
-                existing = self.client.get_conversation(target_cid)
-                if existing is None:
-                    _log(f"Previous manager session {target_cid} no longer exists; creating a fresh manager session.")
+                existing_conv = self.client.get_conversation(target_cid)
+                if existing_conv is None:
+                    _log(f"Previous {channel} session {target_cid} no longer exists; creating a fresh session.")
                     need_new = True
+            was_archived = bool(((existing_conv or {}).get("annotations") or {}).get("archived", False))
+
+            if channel.startswith("temp:"):
+                temp_id = raw_channel.split(":", 1)[1].strip()
+                try:
+                    tc = self.store.get_temp_consultant(temp_id)
+                except ValueError:
+                    self.store.complete_outbox_item(item_id, resolved_manager_id=target_cid)
+                    _log(f"Skipped temp outbox #{item_id}: consultant {temp_id} already dismissed.")
+                    return True
+
+                eff_cid = str(tc.get("conversationId") or target_cid or "").strip()
+                t_need_new = not eff_cid
+                t_existing: Optional[Dict[str, Any]] = None
+                if not t_need_new and eff_cid and self.client.has_ls_rpc:
+                    t_existing = self.client.get_conversation(eff_cid)
+                    if t_existing is None:
+                        _log(f"Previous temp consultant {temp_id} ({eff_cid}) no longer exists; creating fresh session.")
+                        t_need_new = True
+                t_was_archived = bool(((t_existing or {}).get("annotations") or {}).get("archived", False))
+                want_temp_arch = bool(tc.get("autoArchive", True))
+
+                def _try_temp_archive(cid_to_arch: str) -> bool:
+                    if not want_temp_arch or not cid_to_arch:
+                        return False
+                    return self._ensure_archived(cid_to_arch)
+
+                if t_need_new:
+                    ho_summary = ""
+                    ho_title = ""
+                    if tc.get("handoverId"):
+                        try:
+                            ho = self.store.get_handover(tc["handoverId"])
+                            ho_summary = str(ho.get("summaryMarkdown") or "")
+                            ho_title = f"{ho['id']} {ho['title']}"
+                        except ValueError:
+                            pass
+                    bl_item: Optional[Dict[str, Any]] = None
+                    if tc.get("backlogItemId"):
+                        try:
+                            bl_item = self.store.get_backlog_item(tc["backlogItemId"])
+                        except ValueError:
+                            pass
+                    eff_temp_ws = resolved_ws or tc.get("workspacePath") or ""
+                    preview_dir = str(self.store.resolve_preview_dir(tc["id"], create=True))
+                    ref_role_summary = self.store.resolve_reference_role_summary(
+                        str(tc.get("referenceRole") or ""),
+                        workspace_path=eff_temp_ws,
+                    )
+                    existing_groups = [g["name"] for g in self.store.list_backlog_groups()]
+                    bootstrap_prompt = build_temp_consultant_bootstrap_prompt(
+                        content,
+                        temp_id=tc["id"],
+                        title=tc["title"],
+                        persona_id=tc["personaId"],
+                        workspace_path=eff_temp_ws,
+                        preview_dir=preview_dir,
+                        handover_summary=ho_summary,
+                        handover_title=ho_title,
+                        backlog_item=bl_item,
+                        reference_role_summary=ref_role_summary,
+                        spawned_by=str(tc.get("spawnedBy") or ""),
+                        existing_groups=existing_groups,
+                    )
+                    new_cid = self.client.create_manager_conversation(
+                        prompt=bootstrap_prompt,
+                        model=model,
+                        title=f"临时顾问 · {tc['title']}",
+                        project_id=proj_id,
+                        tags=["agent-team-temp"],
+                    )
+                    did_arch = _try_temp_archive(new_cid)
+                    self.store.update_temp_consultant_runtime(
+                        tc["id"],
+                        conversation_id=new_cid,
+                        run_state="RUN_STATE_RUNNING",
+                        sidebar_archived=did_arch,
+                        model=model or None,
+                    )
+                    self.store.complete_outbox_item(item_id, resolved_manager_id=new_cid)
+                    _log(f"Delivered temp outbox #{item_id} ({tc['id']}) via new session {new_cid} (archived={did_arch})")
+                else:
+                    mode = self.client.send_followup_message(
+                        conversation_id=eff_cid,
+                        content=content,
+                        model=model,
+                    )
+                    kept_arch = _try_temp_archive(eff_cid) if t_was_archived else False
+                    self.store.update_temp_consultant_runtime(
+                        tc["id"],
+                        run_state="RUN_STATE_RUNNING",
+                        sidebar_archived=True if kept_arch else (False if not t_was_archived else None),
+                        model=model or None,
+                    )
+                    self.store.complete_outbox_item(item_id, resolved_manager_id=eff_cid)
+                    _log(f"Delivered temp outbox #{item_id} ({tc['id']}) to {eff_cid} via {mode}")
+                return True
+
+            if channel == "intake":
+                if need_new:
+                    existing_groups = [g["name"] for g in self.store.list_backlog_groups()]
+                    known_projects = self.store.get_known_projects()
+                    bootstrap_prompt = build_intake_assistant_bootstrap_prompt(
+                        content,
+                        prefs=prefs,
+                        existing_groups=existing_groups,
+                        known_projects=known_projects,
+                    )
+                    new_cid = self.client.create_manager_conversation(
+                        prompt=bootstrap_prompt,
+                        model=model,
+                        title=title or DEFAULT_INTAKE_TITLE,
+                        project_id=proj_id,
+                        tags=["agent-team-intake"],
+                    )
+                    did_arch = _try_archive(new_cid)
+                    self.store.save_intake_session(
+                        new_cid,
+                        title=title or DEFAULT_INTAKE_TITLE,
+                        workspace_path=resolved_ws,
+                        model=model,
+                        run_state="RUN_STATE_RUNNING",
+                        sidebar_archived=did_arch,
+                        desired_archived=bool(auto_archive),
+                    )
+                    self.store.complete_outbox_item(item_id, resolved_manager_id=new_cid)
+                    _log(f"Delivered intake outbox #{item_id} via new session {new_cid} (archived={did_arch}, model={model or 'host-default'})")
+                else:
+                    mode = self.client.send_followup_message(
+                        conversation_id=target_cid,
+                        content=content,
+                        model=model,
+                    )
+                    intake_cur = self.store.get_intake_session()
+                    want_keep = was_archived or bool((intake_cur or {}).get("desiredArchived", False))
+                    kept_arch = self._ensure_archived(target_cid) if want_keep else False
+                    self.store.save_intake_session(
+                        target_cid,
+                        run_state="RUN_STATE_RUNNING",
+                        model=model or None,
+                        sidebar_archived=True if kept_arch else (False if not want_keep else None),
+                    )
+                    self.store.complete_outbox_item(item_id, resolved_manager_id=target_cid)
+                    _log(f"Delivered intake outbox #{item_id} to {target_cid} via {mode} (model={model or 'host-default'})")
+                return True
 
             if need_new:
                 role_templates = self.store.list_role_templates(resolved_ws or None)
@@ -610,6 +937,7 @@ class ManagerBridgeDaemon:
                     title=title,
                     project_id=proj_id,
                 )
+                did_arch = _try_archive(new_cid)
                 self.store.init_manager_session(
                     conversation_id=new_cid,
                     title=title,
@@ -618,18 +946,35 @@ class ManagerBridgeDaemon:
                     source="bridge",
                     run_state="RUN_STATE_RUNNING",
                 )
+                self.store.update_manager_runtime(
+                    new_cid,
+                    sidebar_archived=did_arch,
+                    desired_archived=bool(auto_archive),
+                )
                 self.store.complete_outbox_item(item_id, resolved_manager_id=new_cid)
-                _log(f"Delivered outbox #{item_id} via new manager session {new_cid} (model={model or 'host-default'})")
+                _log(f"Delivered outbox #{item_id} via new manager session {new_cid} (archived={did_arch}, model={model or 'host-default'})")
             else:
                 mode = self.client.send_followup_message(
                     conversation_id=target_cid,
                     content=content,
                     model=model,
                 )
+                mgr_des = False
+                try:
+                    m_obj = next(
+                        (m for m in self.store.get_dashboard(include_dismissed=False, message_limit=1).get("managers", []) if m["conversationId"] == target_cid),
+                        None,
+                    )
+                    mgr_des = bool((m_obj or {}).get("desiredArchived", False))
+                except Exception:
+                    mgr_des = False
+                want_keep = was_archived or mgr_des
+                kept_arch = self._ensure_archived(target_cid) if want_keep else False
                 self.store.update_manager_runtime(
                     target_cid,
                     run_state="RUN_STATE_RUNNING",
                     model=model or None,
+                    sidebar_archived=True if kept_arch else (False if not want_keep else None),
                 )
                 self.store.complete_outbox_item(item_id, resolved_manager_id=target_cid)
                 _log(f"Delivered outbox #{item_id} to manager {target_cid} via {mode} (model={model or 'host-default'})")
@@ -638,6 +983,24 @@ class ManagerBridgeDaemon:
             self.store.fail_outbox_item(item_id, str(exc))
 
         return True
+
+    def _tick_dispatch_queue(self, force: bool = False) -> bool:
+        now = time.monotonic()
+        if not force and self._last_queue_tick is not None and (now - self._last_queue_tick) < 2.0:
+            return False
+        self._last_queue_tick = now
+        try:
+            res = self.store.tick_dispatch_queue()
+        except Exception as exc:
+            _log(f"Dispatch queue tick warning: {exc}")
+            return False
+        if res.get("dispatched"):
+            entry = res.get("entry") or {}
+            _log(f"Auto-dispatched queued entry {entry.get('id')} ({entry.get('title')})")
+            return True
+        if res.get("status") == "failed":
+            _log(f"Queued dispatch failed (auto-paused): {res.get('error')}")
+        return False
 
     def run_forever(self) -> int:
         _log(f"Starting Agent Team Bridge v{BRIDGE_VERSION} (pid={os.getpid()})")
@@ -651,7 +1014,8 @@ class ManagerBridgeDaemon:
                 self._emit_heartbeat(force=False)
                 self._discover_existing_managers(force=False)
                 self._sync_active_manager_state(force=worked)
-                if not worked:
+                queued_dispatched = self._tick_dispatch_queue(force=False) if not worked else False
+                if not worked and not queued_dispatched:
                     time.sleep(self.poll_interval)
             except Exception as exc:
                 _log(f"Loop error (continuing): {exc}")
