@@ -11502,10 +11502,10 @@ textarea {
     const doneCnt = tasks.filter((t) => t.status === "done").length;
 
     const kpis = [
-      { id: "all", label: "ALL TASKS", val: tasks.length, color: "var(--ue-text)" },
-      { id: "in_progress", label: "IN PROGRESS", val: inProgCnt, color: "var(--ue-accent)" },
-      { id: "waiting_approval", label: "WAITING APPROVAL", val: waitCnt, color: "var(--ue-chip-warn-fg)" },
-      { id: "blocked", label: "BLOCKED", val: blkCnt, color: "var(--ue-chip-err-fg)" },
+      { id: "all", label: "全部员工任务", val: tasks.length, color: "var(--ue-text)" },
+      { id: "in_progress", label: "进行中", val: inProgCnt, color: "var(--ue-accent)" },
+      { id: "waiting_approval", label: "待审批", val: waitCnt, color: "var(--ue-chip-warn-fg)" },
+      { id: "blocked", label: "阻塞 / 待确认", val: blkCnt, color: "var(--ue-chip-err-fg)" },
     ];
     els.tasksKpi.innerHTML = kpis
       .map(
@@ -11526,8 +11526,8 @@ textarea {
 
     const filters = [
       { id: "all", label: `全部 ${tasks.length}` },
-      { id: "waiting_approval", label: `待审批 ${waitCnt}` },
       { id: "in_progress", label: `进行中 ${inProgCnt}` },
+      { id: "waiting_approval", label: `待审批 ${waitCnt}` },
       { id: "blocked", label: `阻塞 ${blkCnt}` },
       { id: "done", label: `已完成 ${doneCnt}` },
     ];
@@ -11553,8 +11553,8 @@ textarea {
             <div class="ue-hero-head">
               <div class="ue-hero-icon">${ICONS.chat}</div>
               <div>
-                <div class="ue-hero-title">当前筛选下暂无任务单</div>
-                <div class="ue-hero-desc">最高管理员派发任务或员工提交待审批方案后，任务单会自动汇总显示在此。</div>
+                <div class="ue-hero-title">当前筛选下暂无员工任务</div>
+                <div class="ue-hero-desc">最高管理员通过原生蜂群分派任务或员工汇报进度后，每位员工与并行分身的当前任务都会自动镜像汇总到这里。</div>
               </div>
             </div>
           </div>
@@ -11565,30 +11565,90 @@ textarea {
 
     els.tasksGrid.innerHTML = filtered
       .map((t) => {
+        const isSwarmTask = t.source === "swarm";
         const statusOptions = Object.entries(TASK_STATUS_LABEL)
           .map(([k, v]) => `<option value="${k}" ${t.status === k ? "selected" : ""}>${v}</option>`)
           .join("");
         const reviewHtml = t.reviewNotes ? `<div class="ue-card-review"><strong style="color:var(--ue-text);">管理员复核：</strong>${escHtml(t.reviewNotes)}</div>` : "";
         const chipTone = TASK_STATUS_CHIP[t.status] || "";
         const accent = TASK_STATUS_ACCENT[t.status] || "var(--ue-accent)";
-        return `
-          <article class="ue-flat-card" style="--card-accent:${accent};">
-            <div class="ue-card-top">
-              <div class="ue-card-title"><span class="ue-mono" style="color:var(--ue-text-muted);margin-right:6px;">${escHtml(t.id)}</span>${escHtml(t.title)}</div>
-              <span class="ue-chip ${chipTone}">${escHtml(TASK_STATUS_LABEL[t.status] || t.status)}</span>
+
+        const liveActHtml = t.currentActivity
+          ? `<div class="ue-card-review" style="border-left:2px solid var(--ue-accent);"><strong style="color:var(--ue-accent);">实时动态：</strong>${escHtml(t.currentActivity)}</div>`
+          : "";
+        const clonesArr = Array.isArray(t.activeClones) ? t.activeClones : [];
+        const clonesHtml = clonesArr.length
+          ? `
+            <div class="ue-card-review" style="display:flex;flex-direction:column;gap:4px;">
+              <strong style="color:var(--ue-chip-pre-fg);">⚡ 并行分身 (${clonesArr.length})：</strong>
+              ${clonesArr
+                .map(
+                  (c) => `
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
+                      <button class="ue-jump-btn" type="button" data-task-emp="${escHtml(c.id)}" style="font-size:11px;">
+                        <span class="ue-mini-dot ${c.status === "working" ? "st-clone" : "st-idle"}"></span>
+                        <span>${escHtml(c.name)}</span>
+                        <span class="ue-chip sm ue-mono">${escHtml(c.workspaceMode || "share")}</span>
+                      </button>
+                      <span style="font-size:11px;color:var(--ue-text-muted);flex:1 1 160px;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escHtml(c.currentActivity || "")}">${escHtml(c.currentActivity || (c.status === "working" ? "并行执行中…" : "已待机待合入"))}</span>
+                    </div>
+                  `
+                )
+                .join("")}
             </div>
-            <div class="ue-card-meta">
-              <button class="ue-jump-btn" type="button" data-task-emp="${escHtml(t.employeeId)}">${escHtml(t.employeeName)} · ${escHtml(t.employeeRoleTitle)}</button>
-              <span class="ue-chip sm">优先级：${escHtml(PRIORITY_LABEL[t.priority] || t.priority)}</span>
-              <span class="ue-mono">${formatTime(t.updatedAt)}</span>
+          `
+          : "";
+        const reportHtml = t.latestReport
+          ? `<div class="ue-card-review"><strong style="color:var(--ue-text);">最近汇报：</strong>${escHtml(t.latestReport)}</div>`
+          : "";
+
+        const controlsHtml = isSwarmTask
+          ? `
+            <div class="ue-card-controls" style="justify-content:space-between;">
+              <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                <button class="ue-btn ue-btn-sm ue-btn-subtle" type="button" data-task-emp="${escHtml(t.employeeId)}">查看对话 →</button>
+                <button class="ue-btn ue-btn-sm ue-btn-subtle" type="button" data-task-trace="${escHtml(t.employeeId)}">实时轨迹</button>
+              </div>
+              <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                ${
+                  t.status === "waiting_approval"
+                    ? `<button class="ue-btn ue-btn-sm ue-btn-primary" type="button" data-task-approve="${escHtml(t.employeeName)}" data-task-ref="${escHtml(t.swarmName || t.employeeName)}">批准开工 →</button>`
+                    : t.status === "in_progress" || t.status === "blocked"
+                      ? `<button class="ue-btn ue-btn-sm ue-btn-ghost" type="button" data-task-nudge="${escHtml(t.employeeName)}" data-task-ref="${escHtml(t.swarmName || t.employeeName)}">催问进度</button>`
+                      : ""
+                }
+              </div>
             </div>
-            ${t.description ? `<div class="ue-card-desc">${escHtml(t.description.slice(0, 260))}${t.description.length > 260 ? "…" : ""}</div>` : ""}
-            ${reviewHtml}
+          `
+          : `
             <div class="ue-card-controls">
               <select class="ue-select" data-task-status="${escHtml(t.id)}">${statusOptions}</select>
               <input class="ue-input" type="text" data-task-note="${escHtml(t.id)}" value="${escHtml(t.bossNotes || "")}" placeholder="添加维护者批注…" />
               <button class="ue-btn" type="button" data-task-save="${escHtml(t.id)}">保存</button>
             </div>
+          `;
+
+        return `
+          <article class="ue-flat-card" style="--card-accent:${accent};">
+            <div class="ue-card-top">
+              <div class="ue-card-title">
+                ${isSwarmTask ? `<span class="ue-chip sm info" style="margin-right:5px;">蜂群实时</span>` : `<span class="ue-mono" style="color:var(--ue-text-muted);margin-right:6px;">${escHtml(t.id)}</span>`}
+                <span>${escHtml(t.title)}</span>
+              </div>
+              <span class="ue-chip ${chipTone}">${escHtml(TASK_STATUS_LABEL[t.status] || t.status)}</span>
+            </div>
+            <div class="ue-card-meta">
+              <button class="ue-jump-btn" type="button" data-task-emp="${escHtml(t.employeeId)}">${escHtml(t.employeeName)} · ${escHtml(t.employeeRoleTitle)}</button>
+              <span class="ue-chip sm">优先级：${escHtml(PRIORITY_LABEL[t.priority] || t.priority)}</span>
+              ${clonesArr.length ? `<span class="ue-chip sm pre">+${clonesArr.length} 分身</span>` : ""}
+              <span class="ue-mono">${formatTime(t.updatedAt)}</span>
+            </div>
+            ${t.description ? `<div class="ue-card-desc">${escHtml(t.description.slice(0, 260))}${t.description.length > 260 ? "…" : ""}</div>` : ""}
+            ${liveActHtml}
+            ${clonesHtml}
+            ${reportHtml}
+            ${reviewHtml}
+            ${controlsHtml}
           </article>
         `;
       })
@@ -11599,6 +11659,32 @@ textarea {
         const empId = btn.getAttribute("data-task-emp") || CHANNEL_ALL;
         switchView("im");
         selectChannel(empId);
+      };
+    }
+    for (const btn of els.tasksGrid.querySelectorAll("[data-task-trace]")) {
+      btn.onclick = async () => {
+        const empId = btn.getAttribute("data-task-trace") || CHANNEL_ALL;
+        switchView("im");
+        await selectChannel(empId);
+        state.showTranscript = true;
+        renderChatHeader();
+        renderTranscriptDrawer();
+      };
+    }
+    for (const btn of els.tasksGrid.querySelectorAll("[data-task-approve]")) {
+      btn.onclick = () => {
+        const empName = btn.getAttribute("data-task-approve") || "";
+        const ref = btn.getAttribute("data-task-ref") || empName;
+        switchView("im");
+        sendDirectToManager(`我已审阅 ${empName}（@${ref}）的修改前方案，同意开始实现并按计划验证。`);
+      };
+    }
+    for (const btn of els.tasksGrid.querySelectorAll("[data-task-nudge]")) {
+      btn.onclick = () => {
+        const empName = btn.getAttribute("data-task-nudge") || "";
+        const ref = btn.getAttribute("data-task-ref") || empName;
+        switchView("im");
+        sendDirectToManager(`请向员工 ${empName}（@${ref}）确认当前任务进展与预计收尾时间，并向我简报。`);
       };
     }
 

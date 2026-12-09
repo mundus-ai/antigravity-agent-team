@@ -2379,6 +2379,105 @@ class AgentTeamTests(unittest.TestCase):
         act2 = parse_transcript_activity(tp)
         self.assertEqual(act2["activeBackgroundTasks"], [])
 
+    def test_swarm_tasks_auto_mirrored_into_task_board_with_clones(self) -> None:
+        mgr_cid = "mgr-swarm-tasks-1"
+        swarm_dir = self.brain_dir / mgr_cid / ".system_generated" / "swarm"
+        swarm_dir.mkdir(parents=True)
+        logs_dir = self.brain_dir / mgr_cid / ".system_generated" / "logs"
+        logs_dir.mkdir(parents=True)
+        tpath = logs_dir / "transcript.jsonl"
+        tpath.write_text("", encoding="utf-8")
+        (swarm_dir / "members.json").write_text(
+            json.dumps(
+                {
+                    "title": "蜂群看板测试",
+                    "members": {
+                        "coordinator": {"role": "coordinator", "wake_mode": "mentions"},
+                        "editor-chen": {
+                            "role": "worker",
+                            "conversation_id": "wk-chen-1",
+                            "wake_mode": "mentions",
+                            "workspace_mode": "inherit",
+                            "killed": False,
+                        },
+                        "editor-chen-sub-1": {
+                            "role": "worker",
+                            "conversation_id": "wk-chen-sub-1",
+                            "wake_mode": "working",
+                            "workspace_mode": "share",
+                            "killed": False,
+                        },
+                        "qa-wen": {
+                            "role": "worker",
+                            "conversation_id": "wk-wen-1",
+                            "wake_mode": "mentions",
+                            "workspace_mode": "inherit",
+                            "killed": False,
+                        },
+                    },
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        (swarm_dir / "board.jsonl").write_text(
+            "\n".join(
+                [
+                    json.dumps(
+                        {
+                            "seq": 10,
+                            "agent": "coordinator",
+                            "text": "@qa-wen 请完成 Audio v1 离屏截图验收。",
+                            "time": "2026-12-09 11:00:00",
+                        },
+                        ensure_ascii=False,
+                    ),
+                    json.dumps(
+                        {
+                            "seq": 11,
+                            "agent": "qa-wen",
+                            "text": "@coordinator [done] Audio v1 离屏截图验收全部通过！",
+                            "time": "2026-12-09 11:20:00",
+                        },
+                        ensure_ascii=False,
+                    ),
+                    json.dumps(
+                        {
+                            "seq": 12,
+                            "agent": "coordinator",
+                            "text": "@editor-chen 启动 Wave 2：补齐 Physics 与 Audio 包 Inspector（完工后再交给 @qa-wen 复核）。",
+                            "time": "2026-12-09 12:50:00",
+                        },
+                        ensure_ascii=False,
+                    ),
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        self.store.init_manager_session(mgr_cid, title="蜂群看板测试", transcript_path=str(tpath))
+        dash = self.store.get_dashboard(include_dismissed=False, message_limit=40)
+        tasks = dash["tasks"]
+        by_swarm = {t.get("swarmName"): t for t in tasks if t.get("source") == "swarm"}
+
+        # editor-chen has active clone editor-chen-sub-1 -> in_progress with nested activeClones
+        self.assertIn("editor-chen", by_swarm)
+        t_chen = by_swarm["editor-chen"]
+        self.assertEqual(t_chen["status"], "in_progress")
+        self.assertIn("Wave 2", t_chen["title"])
+        self.assertEqual(len(t_chen["activeClones"]), 1)
+        self.assertEqual(t_chen["activeClones"][0]["status"], "working")
+
+        # qa-wen was only mentioned inside the body of seq 12, NOT as a leading recipient -> stays done!
+        self.assertIn("qa-wen", by_swarm)
+        t_wen = by_swarm["qa-wen"]
+        self.assertEqual(t_wen["status"], "done")
+        self.assertIn("Audio v1", t_wen["title"])
+        self.assertIn("全部通过", t_wen["latestReport"])
+
+        # openTasks reflects editor-chen's live in_progress task (not 0!)
+        self.assertEqual(dash["stats"]["openTasks"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

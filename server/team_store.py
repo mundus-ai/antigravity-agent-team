@@ -8702,6 +8702,194 @@ class TeamStore:
             "waitingPermission": sm.get("waitingPermission"),
         }
 
+    @staticmethod
+    def _extract_leading_mentions(text: str) -> Set[str]:
+        """Extract only the leading @mention recipients of a swarm post (avoids incidental body references)."""
+        leading: Set[str] = set()
+        rest = (text or "").lstrip()
+        while rest.startswith("@"):
+            m = re.match(r"^@([A-Za-z0-9_-]+)(?:[\s,，、/:：]+|$)", rest)
+            if not m:
+                break
+            leading.add(m.group(1).lower())
+            rest = rest[m.end() :].lstrip()
+        return leading
+
+    @staticmethod
+    def _extract_swarm_task_title(text: str, fallback: str) -> str:
+        raw = (text or "").strip()
+        if not raw:
+            return _truncate(fallback, 68)
+        # Strip leading @mentions and bracket status tags ([done], [blocked], [plan], etc.)
+        cleaned = re.sub(r"^(?:@[A-Za-z0-9_-]+[\s,，、/:：]*)+", "", raw).strip()
+        cleaned = re.sub(r"^(?:\[[^\]]{1,24}\]\s*)+", "", cleaned).strip()
+        cleaned = re.sub(r"^[#>*\-\s]+", "", cleaned).strip()
+        first_line = ""
+        for ln in cleaned.splitlines():
+            s = re.sub(r"^[#>*\-\s]+", "", ln).strip()
+            s = s.replace("**", "").replace("`", "").strip()
+            if s:
+                first_line = s
+                break
+        if not first_line:
+            return _truncate(fallback, 68)
+        if len(first_line) > 68:
+            m_sent = re.search(r"[。！？!?；;]", first_line[16:72])
+            if m_sent:
+                first_line = first_line[: 16 + m_sent.start() + 1]
+        return _truncate(first_line, 68)
+
+    def _synthesize_swarm_tasks(
+        self,
+        *,
+        active_emps: List[Dict[str, Any]],
+        clone_emps: List[Dict[str, Any]],
+        swarm_members: List[Dict[str, Any]],
+        posts: List[Dict[str, Any]],
+        existing_tasks: List[Dict[str, Any]],
+        active_mgr: str,
+    ) -> List[Dict[str, Any]]:
+        """Auto-mirror each active native swarm employee's current assignment, clones, and latest report into Task Board."""
+        if not active_emps:
+            return []
+        open_manual_emp_ids = {
+            str(t.get("employeeId") or "")
+            for t in existing_tasks
+            if t.get("status") in ("pending", "in_progress", "waiting_approval", "blocked")
+        }
+        sm_by_name = {str(m.get("swarmName") or "").lower(): m for m in swarm_members if m.get("swarmName")}
+
+        # Pre-index latest assignment (by coordinator leading @mention) & latest report per swarm worker
+        latest_assign: Dict[str, Dict[str, Any]] = {}
+        latest_report: Dict[str, Dict[str, Any]] = {}
+        for post in posts:
+            ag = str(post.get("agent") or "").strip().lower()
+            txt = str(post.get("text") or "").strip()
+            if not txt:
+                continue
+            if ag == "coordinator":
+                targets = self._extract_leading_mentions(txt)
+                for tgt in targets:
+                    if tgt != "coordinator":
+                        latest_assign[tgt] = post
+            elif ag and ag != "monitor":
+                latest_report[ag] = post
+
+        out: List[Dict[str, Any]] = []
+        for emp in active_emps:
+            if not emp.get("inSwarm"):
+                continue
+            emp_id = str(emp.get("id") or "")
+            if emp_id in open_manual_emp_ids:
+                continue
+            s_name = str(emp.get("swarmName") or "").strip()
+            low_name = s_name.lower()
+            if not low_name:
+                continue
+
+            assign_post = latest_assign.get(low_name)
+            report_post = latest_report.get(low_name)
+            emp_clones = [
+                c
+                for c in clone_emps
+                if c.get("cloneParentId") == emp_id or str(c.get("cloneParentName") or "").lower() == low_name
+            ]
+            any_clone_working = any(c.get("status") == "working" for c in emp_clones)
+            cur_act = str(emp.get("currentActivity") or "").strip()
+            emp_status = str(emp.get("status") or "idle")
+            sm = sm_by_name.get(low_name) or {}
+            wait_perm = bool((sm.get("waitingPermission") or {}).get("likelyWaitingPermission"))
+
+            if not assign_post and not report_post and emp_status != "working" and not emp_clones:
+                continue
+
+            assign_seq = int(assign_post.get("seq") or 0) if assign_post else 0
+            report_seq = int(report_post.get("seq") or 0) if report_post else 0
+            report_txt = str(report_post.get("text") or "").strip() if report_post else ""
+            assign_txt = str(assign_post.get("text") or "").strip() if assign_post else ""
+            report_low = report_txt.lower()
+            report_is_newer = bool(report_post and report_seq >= assign_seq)
+            report_has_done = bool(re.search(r"\[done\]|已完成|全部完成|全部通过|已交付|签发放行|pass\b", report_low))
+            report_has_blocked = bool(re.search(r"\[blocked\]|阻塞|卡点", report_low))
+            report_needs_approval = bool(
+                report_is_newer
+                and not report_has_done
+                and re.search(r"\[approval\]|\[plan\]|修改前说明|请审批|待审批|请维护者确认", report_low)
+            )
+
+            if emp_status == "blocked" or wait_perm or (report_is_newer and report_has_blocked and not report_has_done):
+                t_status = "blocked"
+            elif emp_status == "waiting_approval" or report_needs_approval:
+                t_status = "waiting_approval"
+            elif emp_status == "working" or any_clone_working or (assign_post and (not report_post or assign_seq > report_seq)):
+                t_status = "in_progress"
+            elif report_post and (report_has_done or report_is_newer):
+                t_status = "done"
+            else:
+                t_status = "in_progress" if cur_act else "done"
+
+            title_src = assign_txt or report_txt
+            fallback_title = cur_act or f"{emp.get('name') or s_name} · {emp.get('roleTitle') or '研发任务'}"
+            title = self._extract_swarm_task_title(title_src, fallback_title)
+
+            desc_raw = re.sub(r"^(?:@[A-Za-z0-9_-]+[\s,，、/:：]*)+", "", assign_txt).strip() if assign_txt else ""
+            report_clean = re.sub(r"^(?:@[A-Za-z0-9_-]+[\s,，、/:：]*)+", "", report_txt).strip() if report_txt else ""
+
+            prio_hay = f"{title} {desc_raw[:180]}".upper()
+            if "BUG-" in prio_hay or "P0" in prio_hay or "紧急" in prio_hay or "阻塞" in prio_hay:
+                priority = "urgent"
+            elif "P1" in prio_hay or "WAVE" in prio_hay or t_status in ("in_progress", "waiting_approval", "blocked"):
+                priority = "high"
+            else:
+                priority = "normal"
+
+            clone_summaries = [
+                {
+                    "id": str(c.get("id") or ""),
+                    "name": str(c.get("cloneLabel") or c.get("name") or c.get("swarmName") or ""),
+                    "status": str(c.get("status") or "idle"),
+                    "workspaceMode": str(c.get("workspaceMode") or "share"),
+                    "currentActivity": str(c.get("currentActivity") or ""),
+                }
+                for c in emp_clones
+            ]
+
+            ts_candidates = [
+                str(emp.get("lastActivityAt") or ""),
+                str((report_post or {}).get("time") or ""),
+                str((assign_post or {}).get("time") or ""),
+            ]
+            updated_at = max((x for x in ts_candidates if x), default=utc_now_iso())
+
+            if not emp.get("currentTaskTitle"):
+                emp["currentTaskTitle"] = title
+                emp["currentTaskStatus"] = t_status
+
+            out.append(
+                {
+                    "id": f"SWARM-{assign_seq or report_seq or s_name}",
+                    "source": "swarm",
+                    "managerConversationId": active_mgr,
+                    "employeeId": emp_id,
+                    "employeeName": str(emp.get("name") or s_name),
+                    "employeeRoleTitle": str(emp.get("roleTitle") or "蜂群成员"),
+                    "swarmName": s_name,
+                    "avatarColor": str(emp.get("avatarColor") or "#6366F1"),
+                    "title": title,
+                    "description": _truncate(desc_raw, 300),
+                    "status": t_status,
+                    "priority": priority,
+                    "currentActivity": cur_act,
+                    "latestReport": _truncate(report_clean, 240) if report_is_newer else "",
+                    "activeClones": clone_summaries,
+                    "reviewNotes": "",
+                    "bossNotes": "",
+                    "createdAt": str((assign_post or report_post or {}).get("time") or updated_at),
+                    "updatedAt": updated_at,
+                }
+            )
+        return out
+
     def _swarm_post_to_message(
         self,
         post: Dict[str, Any],
@@ -8948,6 +9136,26 @@ class TeamStore:
         worker_emps = [e for e in employees if not e.get("isSwarmHelper") and not e.get("isClone")]
         clone_emps = [e for e in employees if e.get("isClone") and e["status"] != "dismissed"]
         active_emps = [e for e in worker_emps if e["status"] != "dismissed"]
+
+        for t in tasks:
+            t.setdefault("source", "manual")
+        swarm_tasks = self._synthesize_swarm_tasks(
+            active_emps=active_emps,
+            clone_emps=clone_emps,
+            swarm_members=swarm_state["members"],
+            posts=swarm_state["posts"],
+            existing_tasks=tasks,
+            active_mgr=active_mgr or "",
+        )
+        status_rank = {"waiting_approval": 0, "blocked": 1, "in_progress": 2, "pending": 3, "done": 4, "cancelled": 5}
+        tasks = sorted(
+            tasks + swarm_tasks,
+            key=lambda t: (status_rank.get(str(t.get("status") or ""), 9), str(t.get("updatedAt") or "")),
+        )
+        # Re-sort within each status rank by updatedAt descending
+        tasks.sort(key=lambda t: str(t.get("updatedAt") or ""), reverse=True)
+        tasks.sort(key=lambda t: status_rank.get(str(t.get("status") or ""), 9))
+
         stats = {
             "totalEmployees": len(worker_emps),
             "activeEmployees": len(active_emps),
